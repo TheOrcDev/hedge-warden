@@ -1,0 +1,161 @@
+# Written by orc play --auto
+seed 1
+level medium
+hold begin 1
+hold ahead 10
+wait 119
+hold left 23
+wait 26
+hold left+ahead 40
+wait 23
+hold right+back 41
+hold right 23
+wait 10
+hold left 23
+wait 25
+hold right+ahead 39
+hold right 3
+wait 1
+hold left+back 17
+hold back 20
+wait 36
+hold left 23
+wait 24
+hold left+ahead 37
+wait 25
+hold right+back 35
+hold right 24
+wait 13
+hold left 23
+wait 23
+hold right+ahead 36
+hold right 6
+wait 1
+hold left+back 19
+hold back 14
+wait 38
+hold left 23
+wait 22
+hold left+ahead 39
+wait 20
+hold right+ahead 71
+hold ahead 2
+hold ahead+jump 9
+hold back+jump 13
+hold back 90
+wait 52
+hold right 23
+wait 21
+hold right+ahead 38
+wait 35
+hold right+ahead 34
+hold ahead 1
+wait 7
+hold jump 19
+hold left+back+jump 2
+hold left+back 90
+wait 19
+hold right+ahead 39
+hold right 3
+wait 28
+hold left 25
+wait 5
+hold right 3
+wait 14
+hold left+back 23
+hold left 2
+wait 42
+hold right 23
+wait 17
+hold left+ahead 22
+hold left 6
+hold left+jump 9
+hold jump 3
+hold right+jump 7
+hold jump 1
+hold right+ahead+jump 1
+hold right+ahead 26
+hold ahead 50
+hold ahead+jump 9
+hold back+jump 13
+hold back 91
+wait 46
+hold right 23
+wait 17
+hold right+ahead 35
+wait 32
+hold right+ahead 26
+hold ahead 1
+wait 7
+hold jump 19
+hold left+back+jump 2
+hold left+back 87
+wait 13
+hold right+ahead 36
+hold right 4
+wait 6
+hold left 1
+wait 17
+hold right+ahead 26
+hold right+ahead+jump 2
+hold right+jump 1
+hold jump 4
+hold left+jump 1
+hold left+back+jump 9
+hold jump 1
+hold left+back+jump 3
+hold left+back 46
+hold left 14
+hold left+back 24
+wait 11
+hold left+ahead 39
+hold left 2
+wait 15
+hold right+ahead 47
+hold ahead 36
+hold ahead+jump 9
+hold back+jump 13
+hold back 91
+wait 42
+hold right 23
+wait 12
+hold right+ahead 26
+hold right 1
+wait 5
+hold left+jump 4
+hold jump 17
+wait 7
+hold left+back 28
+hold left 4
+wait 5
+hold right 3
+wait 18
+hold right+ahead 28
+hold right+ahead+jump 2
+hold right+jump 1
+hold jump 4
+hold left+jump 1
+hold left+back+jump 9
+hold jump 1
+hold left+back+jump 3
+hold left+back 37
+hold left 39
+wait 12
+hold left+ahead 27
+hold left 2
+wait 5
+hold right 2
+wait 20
+hold right+back 24
+hold right 4
+wait 4
+hold left+jump 8
+hold jump 11
+hold right+ahead+jump 2
+hold right+ahead 29
+hold ahead 58
+hold ahead+jump 9
+expect state = won
+expect gates = 20
+expect strikes = 4
+expect sound.win = 1

@@ -1,0 +1,82 @@
+namespace game
+
+priv fn fight() -> Play {
+    let g = begins(1, 0)
+    g.state = .Playing
+    g
+}
+
+/// What a mesh may cost. Most stand in the court many times over. What grows on the ground is one mesh for all of it, drawn once.
+fn most(mesh: u32) -> u64 {
+    if mesh == COURT_GROWTH || mesh == FALLEN || mesh == WALK_GROWTH { 30000 }
+    else if mesh >= HEDGE_BODY && mesh <= TREE_LEAVES || mesh >= HEDGE_CLOSE { 13000 }
+    else { 9000 }
+}
+test "there are as many meshes as names for them, none is empty and none too heavy, on every level" {
+    for level in 0..3u32 {
+        let all = all_meshes(level)
+        assert all.len() == ALL
+        for i in 0..all.len() { assert all[i].triangles() > 3 && all[i].triangles() < most(i.to_u32()) }
+    }
+}
+
+test "gates get narrower and rings faster, and a hero always fits through" {
+    for n in 1..GATES {
+        assert gate_wide(n) < gate_wide(n - 1) && ring_speed(n) > ring_speed(n - 1) && raise_steps(n) <= raise_steps(n - 1)
+    }
+    assert gate_wide(GATES - 1) > 2.0
+    // no blow sends more rings than are left before it kneels
+    for n in 0..GATES { assert sends(n) >= 1 && n % GROUP + sends(n) <= GROUP }
+}
+
+test "the heart is out of reach from the ground and in reach from a jump" {
+    let below = kit.vec3(HEART.x, 0.8, HEART.z)
+    assert below.far_from(HEART) > HEART_REACH
+    assert below.plus(kit.UP.times(1.2)).far_from(HEART) < HEART_REACH
+    // and where the rules have it the giant shows it
+    let p = kneeling(0.0, 1.0)
+    let shown = p.hip.plus(about_x(p.lean).apply(HEART_ON.plus(kit.vec3(0.0, WAIST, 0.0))))
+    assert shown.far_from(HEART) < 0.01
+}
+
+test "a gate lets through who is in it, and nobody beside or behind" {
+    let r = Ring { from: kit.Vec3 {}, way: kit.vec3(0.0, 0.0, 1.0), wide: 3.0, speed: 6.0, bar: false }
+    assert in_gate(r, kit.vec3(0.0, 0.0, 5.0)) && in_gate(r, kit.vec3(1.2, 0.0, 5.0))
+    assert !in_gate(r, kit.vec3(1.5, 0.0, 5.0)) && !in_gate(r, kit.vec3(0.0, 0.0, -5.0))
+}
+
+test "every gate lies in the court, wherever the hero stands" {
+    let g = fight()
+    for x in 0..9u32 {
+        for z in 0..8u32 {
+            let at = kit.vec3(x.to_f32() * 2.4 - 9.6, 0.0, z.to_f32() * 2.4 - 7.0)
+            if at.length() > COURT - 0.4 { continue }
+            g.hero.at = at
+            g.count += 1
+            g.gates = (x * 2 + z) % GATES
+            let r = next_ring(g)
+            // the ring passes the hero's distance somewhere inside the balustrade
+            let there = r.from.plus(r.way.times(at.minus(r.from).level().length()))
+            assert there.length() < COURT
+            // and who runs at once can be there
+            let d = at.minus(r.from).level()
+            assert beside(d, r.way).abs() - r.wide * 0.5 + 0.22 < (d.length() / r.speed) * 6.6
+        }
+    }
+}
+
+test "three hits lose, and a hit makes safe for a while" {
+    let r = kit.run<Play>(1, 0)
+    r.step(kit.Moves { held: kit.holding([BEGIN]) })
+    for _ in 0..1200u32 { r.step(kit.Moves {}) }
+    assert r.game.state == .Lost && r.game.crashes == CRASHES
+}
+
+test "a heart that nobody strikes closes with a hit, and opens again" {
+    let r = kit.run<Play>(1, 0)
+    r.step(kit.Moves { held: kit.holding([BEGIN]) })
+    r.game.gates = GROUP
+    turns(mut r.game, .Open)
+    for _ in 0..open_steps(0) { r.step(kit.Moves {}) }
+    assert r.game.crashes == 1 && r.game.act == .Open && r.game.ticks < 5 && r.game.strikes == 0
+}

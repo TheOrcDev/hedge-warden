@@ -1,0 +1,163 @@
+/// What only the picture needs: when something happened, how the hero runs, and how the giant stands.
+namespace game
+
+const NEVER: u32 = 0
+
+/// The hero as one step leaves them.
+@derive(Copy)
+struct Seen { at: kit.Vec3, yaw: f32 = 0.0, stride: f32 = 0.0, speed: f32 = 0.0, lift: f32 = 0.0 }
+
+/// How the giant stands. All in the world's metres; the front of the giant is +z.
+@derive(Copy)
+pub struct Pose {
+    hip: kit.Vec3
+    /// How far it leans ahead, and turns to its left.
+    lean: f32
+    twist: f32
+    nod: f32
+    /// Where the hands hold the hammer, and which way its head is from there.
+    grip: kit.Vec3
+    shaft: kit.Vec3
+    /// Which way the striking side of the hammer looks.
+    face: kit.Vec3
+    /// How far the heart is open.
+    open: f32
+}
+fn part(x: f32, y: f32, k: f32) -> f32 { x + (y - x) * k }
+fn Pose.mix(a: Pose, b: Pose, k: f32) -> Pose {
+    Pose {
+        hip: a.hip.mix(b.hip, k), lean: part(a.lean, b.lean, k), twist: part(a.twist, b.twist, k), nod: part(a.nod, b.nod, k),
+        grip: a.grip.mix(b.grip, k), shaft: a.shaft.mix(b.shaft, k).unit_or(b.shaft), face: a.face.mix(b.face, k), open: part(a.open, b.open, k)
+    }
+}
+
+pub struct Show {
+    clock: u32 = 1000
+    began: u32 = NEVER
+    ended: u32 = NEVER
+    changed: u32 = 1000
+    slammed: u32 = NEVER
+    clapped: u32 = NEVER
+    cleared: u32 = NEVER
+    gate_at: kit.Vec3 = kit.Vec3 {}
+    struck: u32 = NEVER
+    hurt: u32 = NEVER
+    landed: u32 = NEVER
+    from: Pose
+    was: Seen
+    now: Seen
+    /// Where the blade was, the newest first.
+    trail: Vec<kit.Vec3>
+}
+
+fn Show.new(feet: kit.Vec3) -> Show { Show { from: idle(0.0), was: Seen { at: feet }, now: Seen { at: feet }, trail: [] } }
+/// Seconds since then, for the picture between two steps.
+fn Show.age(s: Show, when: u32, between: f32) -> f32 { ((s.clock - when).to_f32() - 1.0 + between) * kit.STEP }
+
+/// After the hero's step.
+fn Show.follow(mut s: Show, hero: kit.Walker, state: kit.State) {
+    s.was = s.now
+    let v = hero.steer.velocity.level()
+    let n = s.now
+    n.at = hero.at
+    n.speed = n.speed + (v.length() - n.speed) * 0.25
+    if v.length() > 1.0 && s.clock - s.hurt > 24 && s.clock - s.struck > 26 { n.yaw = kit.turn_towards(n.yaw, kit.yaw_of(v), 0.22) }
+    if hero.on_ground() { n.stride += v.length() * kit.STEP * 1.9 }
+    n.lift = n.lift + ((if hero.on_ground() { 0.0f32 } else { 1.0f32 }) - n.lift) * 0.3
+    s.now = n
+    if state != .Menu {
+        let next: Vec<kit.Vec3> = [n.at.plus(kit.vec3(0.42, 0.62, 0.30).turned(n.yaw))]
+        for v in s.trail { if next.len() < 14 { next.push(v) } }
+        s.trail = next
+    }
+}
+/// Whether a foot comes down in this step.
+fn Show.foot(s: Show, hero: kit.Walker) -> bool {
+    hero.on_ground() && s.now.speed > 2.0 && (s.now.stride / std.f32.PI).floor() != (s.was.stride / std.f32.PI).floor()
+}
+fn Show.hero(s: Show, k: f32) -> Seen {
+    let (a, b) = (s.was, s.now)
+    Seen { at: a.at.mix(b.at, k), yaw: a.yaw + kit.turn_between(a.yaw, b.yaw) * k, stride: a.stride + (b.stride - a.stride) * k, speed: a.speed + (b.speed - a.speed) * k, lift: a.lift + (b.lift - a.lift) * k }
+}
+
+/// Where its feet are.
+pub const BASE: kit.Vec3 = kit.Vec3 { x: 0.0, y: 0.0, z: -13.0 }
+const GRIP_TO_HEAD: f32 = 3.9
+
+fn idle(t: f32) -> Pose {
+    let breath = (t * 1.3).sin()
+    Pose {
+        hip: BASE.plus(kit.vec3(0.10 * (t * 0.65).sin(), 4.15 + 0.05 * breath, 0.0)), lean: 0.07 + 0.015 * breath, twist: -0.10 + 0.04 * (t * 0.5).sin(), nod: 0.14
+        grip: BASE.plus(kit.vec3(-0.85, 4.92, 2.35 + 0.04 * breath)), shaft: kit.vec3(0.24, -0.97, 0.10).unit(), face: kit.vec3(0.0, 0.0, 1.0), open: 0.0
+    }
+}
+fn raised(aim: kit.Vec3) -> Pose {
+    Pose {
+        hip: BASE.plus(kit.vec3(aim.x * 0.08, 4.25, -0.35)), lean: -0.20, twist: aim.x * 0.05, nod: 0.36
+        grip: BASE.plus(kit.vec3(aim.x * 0.10, 10.6, -0.2)), shaft: kit.vec3(0.12, 0.72, -0.62).unit(), face: kit.vec3(0.0, 0.62, 0.72), open: 0.0
+    }
+}
+fn slammed(aim: kit.Vec3, up: f32) -> Pose {
+    let head = kit.vec3(aim.x, 0.75 + up, aim.z)
+    let hands = kit.vec3(aim.x * 0.42, 3.5 + up * 0.5, -9.7)
+    let shaft = head.minus(hands).unit()
+    Pose {
+        hip: BASE.plus(kit.vec3(aim.x * 0.16, 3.65, 0.75)), lean: 0.78 - up * 0.10, twist: aim.x * 0.07, nod: -0.25
+        grip: head.minus(shaft.times(GRIP_TO_HEAD)), shaft, face: kit.vec3(0.0, -1.0, -0.6), open: 0.0
+    }
+}
+/// On its knees: the heart comes to be where the rules have it.
+fn kneeling(t: f32, open: f32) -> Pose {
+    let lean = 0.62 + 0.02 * (t * 2.0).sin()
+    let heart = about_x(lean).apply(HEART_ON.plus(kit.vec3(0.0, WAIST, 0.0)))
+    Pose { hip: HEART.minus(heart), lean, twist: 0.0, nod: 0.42, grip: kit.vec3(-3.4, 3.1, -7.4), shaft: kit.vec3(-0.10, -0.97, 0.12).unit(), face: kit.vec3(0.0, 0.0, 1.0), open }
+}
+
+/// How it stands now, `between` the last two steps.
+fn pose(g: Play, between: f32) -> Pose {
+    let t = (g.show.clock.to_f32() - 1.0 + between) * kit.STEP
+    let n = (g.ticks.to_f32() - 1.0 + between).max(0.0)
+    if g.state == .Menu { return idle(t) }
+    if g.state == .Won {
+        let bowed = kneeling(0.0, 1.0)
+        bowed.nod = 0.75
+        bowed.hip.y -= 0.35
+        bowed.lean += 0.10
+        return g.show.from.mix(bowed, soft(10.0, 130.0, n))
+    }
+    if g.state == .Lost { return g.show.from.mix(idle(t), soft(30.0, 120.0, g.show.age(g.show.ended, between) * 60.0)) }
+    match g.act {
+        .Rest => g.show.from.mix(idle(t), soft(0.0, 60.0, n))
+        .Raise => {
+            let whole = raise_steps(g.gates).to_f32()
+            let up = g.show.from.mix(raised(g.aim), soft(0.0, whole * 0.62, n))
+            // the blow itself takes nine steps and gets faster
+            let k = ((n - whole + 9.0) / 9.0).clamp(0.0, 1.0)
+            up.mix(slammed(g.aim, 0.0), k * k)
+        }
+        .Down => {
+            // before each further ring the hammer comes up and falls again
+            let gap = gap_steps(g.gates).to_f32()
+            let up: f32 = 0.0
+            if g.sent < g.sends {
+                let to_go = 1.0 + g.sent.to_f32() * gap - n
+                if to_go < 34.0 && g.sent > 0 { up = 2.4 * soft(34.0, 14.0, to_go) * (1.0 - ((7.0 - to_go) / 7.0).clamp(0.0, 1.0).pow(2.0)) }
+            }
+            slammed(g.aim, up)
+        }
+        .Open => {
+            let k = soft(0.0, 30.0, n)
+            let clap = if g.show.clapped == NEVER { 9.0 } else { g.show.age(g.show.clapped, between) }
+            g.show.from.mix(kneeling(t, 1.0), if clap < 1.0 { 1.0 } else { k })
+        }
+        .Reel => {
+            let hit = kneeling(t, 1.0)
+            let k = soft(0.0, 10.0, n) * (1.0 - soft(34.0, 80.0, n))
+            hit.lean -= 0.45 * k
+            hit.nod -= 0.7 * k
+            hit.hip = hit.hip.plus(kit.vec3(0.10 * (n * 1.9).sin() * k, 0.25 * k, -0.9 * k))
+            hit.open = 1.0 - soft(30.0, 70.0, n)
+            hit
+        }
+    }
+}

@@ -1,0 +1,26 @@
+# R begins anew in the middle of a round and after a loss; Space goes on after a loss, but not at once.
+seed 1
+tap begin
+hold right 40
+expect hero.x > 2
+tap restart
+expect state = playing
+expect hero.x = 0
+expect hero.z = 4
+expect crashes = 0
+until state = lost within 30s
+wait 10
+tap jump
+expect state = lost
+wait 90
+tap restart
+expect state = playing
+expect crashes = 0
+expect gates = 0
+expect strikes = 0
+expect hero.z = 4
+until state = lost within 30s
+wait 90
+tap jump
+expect state = playing
+expect crashes = 0

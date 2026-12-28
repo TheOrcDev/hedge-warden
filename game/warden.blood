@@ -1,0 +1,149 @@
+/// The giant: stiff parts of stone and brass that hang on joints, moved by its pose. Arms and legs bend by themselves to
+/// where the hands and feet are.
+namespace game
+
+fn warden(mut p: kit.Picture, g: Play) {
+    let s = pose(g, p.between)
+    let t = p.time
+    let sleeps = if g.state == .Won { soft(0.3, 2.4, g.show.age(g.show.ended, p.between)) } else { 0.0 }
+    let (stone, dull, metal) = (Paint { color: kit.rgb(0xF0E6D2), ..alabaster() }, core(), brass())
+    let trunk = Joint { at: s.hip, turn: about_x(s.lean).then(about_y(s.twist)) }
+    let hips = Joint { at: s.hip, turn: about_x(s.lean * 0.25).then(about_y(s.twist * 0.5)) }
+    if !piece(mut p, "warden_hips", hips.at, hips.turn, as_it_is()) {
+        hang(mut p, PELVIS, hips, dull)
+        hang(mut p, PELVIS_PLATES, hips, stone)
+        hang(mut p, PELVIS_BRASS, hips, metal)
+    }
+    hang(mut p, TABARD, hips.on(kit.vec3(0.0, 0.18, 1.02), about_x(0.05 * (t * 1.1).sin() - s.lean * 0.2)), cloth_blue())
+    hang(mut p, TABARD, hips.on(kit.vec3(0.0, 0.18, -1.02), about_x(0.05 * (t * 1.1).sin()).then(about_y(std.f32.PI))), cloth_blue())
+    let body = trunk.on(kit.vec3(0.0, WAIST, 0.0), kit.Turn {})
+    if !piece(mut p, "warden_torso", body.at, body.turn, as_it_is()) {
+        hang(mut p, TORSO, body, dull)
+        hang(mut p, TORSO_PLATES, body, stone)
+        hang(mut p, TORSO_BRASS, body, metal)
+    }
+    heart(mut p, g, body, s.open, sleeps)
+
+    // the head looks where the hero is
+    let neck = body.point(kit.vec3(0.0, 3.72, 0.16))
+    let to = g.show.now.at.minus(neck)
+    let look = (kit.turn_between(std.f32.PI, kit.yaw_of(to)) * 0.7).clamp(-0.7, 0.7)
+    let head = body.on(kit.vec3(0.0, 3.72, 0.16), about_x(s.nod - s.lean * 0.55).then(about_y(look - s.twist)))
+    if !piece(mut p, "warden_head", head.at, head.turn, as_it_is()) {
+        hang(mut p, HELM, head, stone)
+        hang(mut p, HELM_BRASS, head, metal)
+    }
+    let angry = g.act == .Raise || g.act == .Down
+    let gaze = if angry && sleeps == 0.0 { EMBER } else { GLOW }
+    if file("warden_head").is_some() {
+        // two embers deep in the sockets, and their light on the stone round them
+        for side in [-1.0f32, 1.0f32] {
+            let eye = head.on(kit.vec3(side * 0.35, 0.90, 0.70), about_z(side * 0.30))
+            p.add(kit.Thing { shape: .Ball, at: eye.at, size: kit.vec3(0.30, 0.13, 0.12), turn: eye.turn, color: kit.rgb(gaze), glow: 2.0 * (1.0 - sleeps), casts: false })
+        }
+        if sleeps < 1.0 { p.lamp(head.point(kit.vec3(0.0, 0.92, 1.15)), kit.rgb(gaze), 2.6, (if angry { 0.9 } else { 0.5 }) * (1.0 - sleeps)) }
+    } else { hang(mut p, EYES, head, light(gaze, 2.6 * (1.0 - sleeps))) }
+
+    // shoulders, and moss that has grown on them
+    let hands = [s.grip.plus(s.shaft.times(-0.55)), s.grip.plus(s.shaft.times(0.75))]
+    let hammer = standing(s.shaft, s.face)
+    for n in 0..2u64 {
+        let side: f32 = if n == 0 { 1.0 } else { -1.0 }
+        let socket = body.point(kit.vec3(side * 2.05, 2.72, 0.0))
+        // the left hand of the giant is at +x, for its front is +z
+        let (elbow, hand) = bend(socket, hands[n], ARM, ARM, body.turn.apply(kit.vec3(side * 0.9, -0.75, -0.35)))
+        let upper_way = elbow.minus(socket)
+        let up = body.turn.apply(kit.UP)
+        // the plates over the shoulder turn only half as far as the arm
+        let lift = up.mix(upper_way.unit().times(-1.0), 0.45).plus(body.turn.apply(kit.vec3(side * 0.65, 0.0, 0.0)))
+        let cap = Joint { at: socket.plus(up.times(0.16)), turn: standing(lift, body.turn.apply(kit.vec3(0.0, 0.0, 1.0))) }
+        if !piece(mut p, if side > 0.0 { "warden_shoulder_l" } else { "warden_shoulder_r" }, cap.at, cap.turn, as_it_is()) {
+            hang(mut p, PAULDRON, cap, stone)
+            hang(mut p, PAULDRON_RIM, cap, metal)
+            let lower = cap.on(kit.vec3(side * 0.16, -0.42, 0.0), about_z(side * -0.12))
+            show(mut p, PAULDRON, lower.at, lower.turn, kit.vec3(0.90, 0.80, 0.90), stone)
+            for (x, y, z, big) in [(0.55f32, 0.92f32, 0.35f32, 0.95f32), (-0.45, 0.98, -0.30, 1.05), (0.10, 0.88, -0.75, 0.9), (0.95, 0.45, -0.35, 0.8)] {
+                let j = cap.on(kit.vec3(x * side, y - 0.08, z), about_z(-x * side * 0.7).then(about_x(z * 0.7)))
+                show(mut p, TUFT, j.at, j.turn, kit.vec3(big, big, big), moss())
+            }
+        }
+        let front = body.turn.apply(kit.vec3(0.0, 0.0, 1.0))
+        if !piece(mut p, "warden_upper", socket, standing(upper_way, front), as_it_is()) {
+            show(mut p, UPPER, socket, standing(upper_way, front), as_it_is(), dull)
+        }
+        let fore = standing(hand.minus(elbow), elbow.minus(socket.mix(hand, 0.5)).times(-1.0))
+        if !piece(mut p, "warden_fore", elbow, fore, as_it_is()) {
+            show(mut p, FORE, elbow, fore, as_it_is(), stone)
+            show(mut p, CUFF, elbow, fore, as_it_is(), metal)
+        }
+        // the fist closes round the shaft
+        let grip = standing(s.shaft.times(side), elbow.minus(hand).times(-1.0))
+        if !piece(mut p, if side > 0.0 { "warden_fist_l" } else { "warden_fist_r" }, hand, grip, as_it_is()) { show(mut p, FIST, hand, grip, as_it_is(), dull) }
+    }
+    if !piece(mut p, "warden_hammer", s.grip, hammer, as_it_is()) {
+        show(mut p, HAMMER, s.grip, hammer, as_it_is(), dull)
+        show(mut p, HAMMER_BRASS, s.grip, hammer, as_it_is(), metal)
+    }
+    let charge = if g.state == .Playing && g.act == .Raise { soft(0.0, raise_steps(g.gates).to_f32(), g.ticks.to_f32()) } else { 0.0 }
+    // the sculpted hammer has flowers inlaid at its ends: the old caps only light up over them before a blow
+    if charge > 0.0 || file("warden_hammer").is_none() { show(mut p, HAMMER_COBALT, s.grip, hammer, as_it_is(), if charge > 0.0 { Paint { color: kit.rgb(COBALT).mix(kit.rgb(EMBER), charge), glow: charge * 2.2, rough: 0.3 } } else { cobalt() }) }
+    let head_at = s.grip.plus(s.shaft.times(GRIP_TO_HEAD))
+    if charge > 0.1 {
+        p.lamp(head_at, kit.rgb(EMBER), 9.0, 2.0 * charge)
+        p.stream(g.seed, "charge", head_at, kit.Burst { color: kit.rgb(0xFF8A40), count: 30, speed: 3.5, life: 0.7, size: 0.09, falls: 2.0, bright: 6.0 * charge })
+    }
+
+    // legs: the feet stay where they are, on its knees they slide back
+    let knees = soft(3.4, 1.6, s.hip.y)
+    for side in [-1.0f32, 1.0f32] {
+        let hip = hips.point(kit.vec3(side * 0.72, -0.45, 0.0))
+        let stand = BASE.plus(kit.vec3(side * 1.25, if file("warden_foot").is_some() { 0.45f32 } else { 0.10f32 }, if side > 0.0 { 0.65 } else { -0.45 }))
+        let ankle = stand.mix(kit.vec3(side * 1.5, 0.35, s.hip.z - 3.3), knees)
+        let pole = kit.vec3(side * 0.25, 0.1, 1.0).mix(kit.vec3(side * 0.9, -0.1, 0.5), knees)
+        let (knee, end) = bend(hip, ankle, LEG, LEG, pole)
+        let thigh = standing(knee.minus(hip), kit.vec3(0.0, 0.3, 1.0))
+        let shin = standing(end.minus(knee), kit.vec3(0.0, 0.3, 1.0))
+        if !piece(mut p, "warden_thigh", hip, thigh, as_it_is()) {
+            show(mut p, THIGH, hip, thigh, as_it_is(), dull)
+            show(mut p, THIGH_PLATE, hip, thigh, as_it_is(), stone)
+        }
+        if !piece(mut p, "warden_shin", knee, shin, as_it_is()) {
+            show(mut p, SHIN, knee, shin, as_it_is(), dull)
+            show(mut p, SHIN_PLATE, knee, shin, as_it_is(), stone)
+            show(mut p, KNEE, knee, standing(knee.minus(hip.mix(end, 0.5)).plus(kit.vec3(0.0, 0.1, 0.3)), kit.UP), as_it_is(), metal)
+        }
+        let sole = about_x(1.1 * knees).then(about_y(side * 0.22))
+        if !piece(mut p, "warden_foot", end, sole, as_it_is()) { show(mut p, FOOT, end, sole, as_it_is(), stone) }
+    }
+}
+
+/// The heart in its setting: six leaves of brass that open, a stone of cobalt light behind them.
+fn heart(mut p: kit.Picture, g: Play, body: Joint, open: f32, sleeps: f32) {
+    let t = p.time
+    let j = body.on(HEART_ON.plus(kit.vec3(0.0, 0.0, -0.02)), kit.Turn {})
+    let struck = (1.0 - g.show.age(g.show.struck, p.between) / 0.6).max(0.0)
+    // each strike leaves less of it
+    let left = 1.0 - 0.17 * g.strikes.to_f32()
+    let beat = 0.5 + 0.5 * (t * (if open > 0.5 { 7.0 } else { 2.4 })).sin()
+    p.add(kit.Thing { shape: .Cylinder, at: j.point(kit.vec3(0.0, 0.0, 0.0)), size: kit.vec3(1.60, 0.10, 1.60), turn: about_x(std.f32.HALF_PI).then(j.turn), color: kit.rgb(0x0A1026), rough: 0.9 })
+    let big = left * (0.55 + 0.05 * beat + 0.14 * open)
+    show(mut p, GEM, j.point(kit.vec3(0.0, 0.0, 0.12 + 0.22 * open)), about_y(t * 0.7).then(j.turn), kit.vec3(big, big, big * 0.7), light(if struck > 0.0 { 0xE4EEFF } else { GLOW }, (1.4 + 1.3 * beat * open + 4.0 * struck) * (1.0 - 0.85 * sleeps)))
+    for k in 0..6u32 {
+        let a = k.to_f32() * std.f32.TAU / 6.0
+        // it lies closed over the heart, and turns outwards about its lower edge
+        let base = kit.vec3(a.sin() * 0.74, -a.cos() * 0.74, 0.14)
+        let turn = about_x(open * 2.2).then(about_z(a))
+        let leaf = j.on(base, turn)
+        show(mut p, PETAL, leaf.at, leaf.turn, as_it_is(), if k % 2 == 0 { brass() } else { alabaster() })
+    }
+    if open > 0.05 && sleeps < 1.0 {
+        let at = j.point(kit.vec3(0.0, 0.0, 0.9))
+        p.lamp(at, kit.rgb(GLOW), 12.0, (1.6 + 0.8 * beat) * open * (1.0 - sleeps))
+        if g.act == .Open && g.state == .Playing {
+            // where to jump from, and a light that calls
+            p.ring(kit.vec3(0.0, 0.06, HEART.z + 0.55), about_x(std.f32.HALF_PI), 1.0 + 0.12 * beat, 0.12, kit.rgb(GLOW), 2.4)
+            p.stream(g.seed, "calls", kit.vec3(0.0, 0.1, HEART.z + 0.55), kit.Burst { look: .Dust, color: kit.rgb(0x8FB4FF), count: 26, speed: 2.2, life: 1.3, size: 0.12, falls: -1.0, spread: 0.35, bright: 5.0 })
+            p.ring(HEART.plus(kit.vec3(0.0, 0.0, 0.3)), kit.Turn {}, 1.1 + 0.25 * beat, 0.07, kit.rgb(0xAFC8FF), 2.0)
+        }
+    }
+}

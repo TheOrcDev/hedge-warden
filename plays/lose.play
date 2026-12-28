@@ -1,0 +1,12 @@
+# Who only stands there is hit three times and loses.
+seed 1
+tap begin
+expect state = playing
+until crashes = 1 within 6s
+expect state = playing
+until state = lost within 20s
+expect crashes = 3
+expect gates < 20
+expect sound.lose = 1
+wait 60
+expect state = lost

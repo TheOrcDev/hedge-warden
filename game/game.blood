@@ -1,0 +1,418 @@
+/// The Hedge Warden. A stone giant guards the court in the middle of a hedge maze. It slams its hammer down a lane that
+/// lights up first; each blow sends rings of stone blades over the court, and the only way through a ring is its gate.
+/// After every fifth gate the giant kneels and its heart lies open: jump into it. Twenty gates and four strikes win,
+/// three hits lose.
+///
+/// The rules are here. show.blood keeps what only the picture needs; warden.blood, court.blood and hero.blood show it,
+/// hud.blood has the words, shapes.blood and models.blood make the meshes.
+namespace game
+
+const LEFT: u32 = 0
+const RIGHT: u32 = 1
+const AHEAD: u32 = 2
+const BACK: u32 = 3
+const JUMP: u32 = 4
+const RESTART: u32 = 5
+const BEGIN: u32 = 6
+
+pub const GATES: u32 = 20
+/// Gates before the giant kneels, and how often it has to be struck.
+pub const GROUP: u32 = 5
+pub const STRIKES: u32 = 4
+pub const CRASHES: u32 = 3
+/// How far from the middle the court goes, and how near to the giant.
+const COURT: f32 = 10.6
+const NORTH: f32 = -8.2
+/// Where the heart hangs while it kneels: out of reach without a jump.
+pub const HEART: kit.Vec3 = kit.Vec3 { x: 0.0, y: 2.5, z: -7.5 }
+const HEART_REACH: f32 = 1.35
+/// Half as wide as the lane that a blow splits open, and the round place under the hammer.
+pub const LANE: f32 = 1.45
+pub const CRATER: f32 = 2.4
+const FEET: kit.Vec3 = kit.Vec3 { x: 0.0, y: 0.0, z: 4.0 }
+
+/// What the giant does.
+@derive(Copy, Eq)
+pub enum Act {
+    Rest
+    /// The hammer goes up, and the lane lights up.
+    Raise
+    /// It is down, and the rings run.
+    Down
+    /// It kneels with an open heart.
+    Open
+    /// It was struck.
+    Reel
+}
+fn act_name(a: Act) -> str { match a { .Rest => "rest", .Raise => "raise", .Down => "down", .Open => "open", .Reel => "reel" } }
+
+/// A ring of blades that runs outwards, with one gate in it.
+@derive(Copy)
+pub struct Ring {
+    from: kit.Vec3
+    /// Which way the gate goes, one metre long.
+    way: kit.Vec3
+    r: f32 = 1.6
+    /// Whole width of the gate.
+    wide: f32
+    /// Metres a second.
+    speed: f32
+    /// A bar lies in the gate: jump.
+    bar: bool
+    passed: bool = false
+    cleared: bool = false
+}
+
+pub struct Play {
+    seed: u64
+    detail: u32
+    state: kit.State = .Menu
+    hero: kit.Walker
+    eye: kit.Follow
+    level: Vec<kit.Solid>
+    act: Act = .Rest
+    ticks: u32 = 0
+    gates: u32 = 0
+    strikes: u32 = 0
+    crashes: u32 = 0
+    /// Steps in which nothing can hurt, and in which the hero can't steer.
+    safe: u32 = 0
+    dazed: u32 = 0
+    /// Where the hammer falls, and the way of the lane.
+    aim: kit.Vec3 = kit.Vec3 { x: 0.0, y: 0.0, z: -6.4 }
+    lane: kit.Vec3 = kit.Vec3 { x: 0.0, y: 0.0, z: 1.0 }
+    /// How many rings this blow sends, and how many are out already.
+    sends: u32 = 1
+    sent: u32 = 0
+    /// All rings so far, for the dice.
+    count: u32 = 0
+    rings: Vec<Ring>
+    steps: u32 = 0
+    best: u32 = 0
+    show: Show
+}
+
+/// 0 at the first gate, 1 at the last: everything gets harder along it.
+fn hard(gate: u32) -> f32 { std.num.min(gate, GATES - 1).to_f32() / (GATES - 1).to_f32() }
+fn gate_wide(gate: u32) -> f32 { 4.8 - 2.7 * hard(gate) }
+fn ring_speed(gate: u32) -> f32 { 6.2 + 2.6 * hard(gate) }
+fn raise_steps(gate: u32) -> u32 { 88 - (34.0 * hard(gate)).to_u32() }
+fn gap_steps(gate: u32) -> u32 { 80 - (24.0 * hard(gate)).to_u32() }
+fn has_bar(gate: u32) -> bool { gate == 6 || gate == 9 || gate == 11 || gate == 13 || gate == 15 || gate == 17 || gate == 19 }
+/// One ring a blow at first, then two, at the end three; never more than are left before it kneels.
+fn sends(gate: u32) -> u32 {
+    let most: u32 = if gate < GROUP { 1 } else if gate < GROUP * 3 { 2 } else { 3 }
+    std.num.min(most, GROUP - gate % GROUP)
+}
+fn open_steps(strikes: u32) -> u32 { 480 - 40 * strikes }
+/// From this share of the raise on the lane doesn't follow the hero any more.
+fn locked(g: Play) -> bool { g.ticks * 20 > raise_steps(g.gates) * 9 }
+
+fn walls() -> Vec<kit.Solid> {
+    let all: Vec<kit.Solid> = [
+        kit.block(kit.vec3(0.0, -0.5, 0.0), kit.vec3(40.0, 1.0, 40.0)),
+        kit.block(kit.vec3(0.0, 3.0, NORTH - 0.5), kit.vec3(24.0, 6.0, 1.0)),
+    ]
+    for k in 0..28u32 {
+        let a = k.to_f32() * std.f32.TAU / 28.0
+        all.push(kit.block(kit.vec3(a.sin() * (COURT + 0.5), 3.0, a.cos() * (COURT + 0.5)), kit.vec3(2.7, 6.0, 1.0)).facing(a))
+    }
+    all
+}
+/// What the camera may not go through: only the ground. It looks over the balustrade.
+fn ground() -> Vec<kit.Solid> { [kit.block(kit.vec3(0.0, -0.5, 0.0), kit.vec3(80.0, 1.0, 80.0))] }
+
+fn begins(seed: u64, detail: u32) -> Play {
+    let level = walls()
+    let hero = kit.walker(FEET)
+    hero.steer.speed = 6.6
+    hero.steer.jump_high = 1.4
+    hero.steer.grip = 60.0
+    hero.steer.air_grip = 26.0
+    hero.step(kit.Vec3 {}, false, false, level)
+    let eye = kit.follow(FEET, ground())
+    eye.away = 8.2
+    eye.above = 2.5
+    eye.tilt = 0.0
+    eye.lens = 60.0
+    eye.lowest = -1.1
+    eye.highest = 0.3
+    eye.jump_to(FEET, ground())
+    Play { seed, detail, hero, eye, level, rings: [], show: Show.new(FEET) }
+}
+
+impl kit.Game for Play {
+    fn about() -> kit.About {
+        with_files(kit.about("The Hedge Warden"))
+            .action("left", ["KeyA", "ArrowLeft"])
+            .action("right", ["KeyD", "ArrowRight"])
+            .action("ahead", ["KeyW", "ArrowUp"])
+            .action("back", ["KeyS", "ArrowDown"])
+            .action("jump", ["Space"])
+            .action("restart", ["KeyR"])
+            .action("begin", ["Enter", "Mouse0"])
+            .mouse(.Look)
+            .sound("slam", kit.Tone { like: .Hit, pitch: 0.72, long: 1.8, body: 0.7, bright: 0.55, rough: 0.9, room: 0.8 })
+            .sound("gate", kit.Tone { like: .Pass, pitch: 1.15, bright: 0.55, room: 0.5 })
+            .sound("rise", kit.Tone { like: .Boost, pitch: 0.95, long: 1.4, body: 0.4, bright: 0.45, rough: 0.6, room: 0.6 })
+            .sound("strike", kit.Tone { like: .Break, pitch: 0.8, bright: 0.8, body: 0.8, room: 0.7 })
+            .sound("open", kit.Tone { like: .Pass, pitch: 0.6, long: 1.6, room: 0.9 })
+    }
+    fn meshes(level: u32) -> Vec<kit.Mesh> { all_meshes(level) }
+    fn start(seed: u64, level: u32) -> Self { begins(seed, level) }
+
+    fn step(mut g: Self, i: kit.Input, mut s: kit.Sound) {
+        let since = g.show.clock - g.show.ended
+        let on = i.pressed(JUMP) || i.pressed(BEGIN)
+        // R is a new game at any time; Space, Enter and a click go on, too, once the end has been there for a while
+        if i.pressed(RESTART) || ((g.state == .Won || g.state == .Lost) && since > 70 && on) {
+            let next = begins(g.seed, g.detail)
+            next.state = .Playing
+            next.best = g.best
+            next.show.clock = g.show.clock
+            next.show.began = g.show.clock
+            next.show.changed = g.show.clock
+            g = next
+            s.play(.Click, kit.How {})
+            return
+        }
+        if g.state == .Menu && i.now.held != 0 {
+            g.state = .Playing
+            g.ticks = 0
+            g.show.changed = g.show.clock
+            g.show.began = g.show.clock
+            s.play(.Click, kit.How {})
+        }
+        g.show.clock += 1
+        if g.state == .Playing { play(mut g, i, mut s) } else {
+            // who has won or lost still falls to the ground
+            g.hero.step(kit.Vec3 {}, false, false, g.level)
+            g.ticks += 1
+            run_rings(mut g)
+        }
+        g.show.follow(g.hero, g.state)
+        g.eye.step(g.hero.at, i.now.look_x, i.now.look_y, ground())
+        s.hold(.Wind, kit.How { loud: 0.22, pitch: 0.7 })
+    }
+
+    fn state(g: Self) -> kit.State { g.state }
+    fn numbers(g: Self, mut n: kit.Numbers) {
+        n.place("hero", g.hero.at)
+        n.count("gates", g.gates.to_i64())
+        n.count("strikes", g.strikes.to_i64())
+        n.count("crashes", g.crashes.to_i64())
+        n.word("act", act_name(g.act))
+        n.count("ticks", g.ticks.to_i64())
+        n.count("rings", g.rings.len().to_i64())
+        n.number("ring.r", if g.rings.is_empty() { 0.0 } else { g.rings[0].r })
+        n.flag("grounded", g.hero.on_ground())
+        n.number("seconds", g.steps.to_f32() * kit.STEP)
+    }
+
+    fn auto(g: Self) -> Option<kit.Moves> { .Some(own_player(g)) }
+
+    fn draw(g: Self, mut p: kit.Picture) { picture(mut p, g) }
+}
+
+/// One step of the fight.
+fn play(mut g: Play, i: kit.Input, mut s: kit.Sound) {
+    g.steps += 1
+    g.ticks += 1
+    if g.safe > 0 { g.safe -= 1 }
+    if g.dazed > 0 { g.dazed -= 1 }
+    let free = g.dazed == 0
+    let stood = g.hero.on_ground()
+    let wish = if free { kit.wish(i.axis(LEFT, RIGHT), i.axis(BACK, AHEAD), g.eye.yaw) } else { kit.Vec3 {} }
+    g.hero.step(wish, free && i.pressed(JUMP), i.holds(JUMP), g.level)
+    if g.hero.steer.jumped { s.play(.Jump, kit.How { loud: 0.6 }) }
+    if !stood && g.hero.on_ground() { s.play(.Land, kit.How { loud: 0.5 }) ; g.show.landed = g.show.clock }
+    if g.show.foot(g.hero) { s.play(.Step, kit.How { loud: 0.35, pitch: 0.95 + 0.1 * odd(g.steps.to_u64()) }) }
+    match g.act {
+        .Rest => {
+            let long: u32 = if g.gates == 0 && g.crashes == 0 { 90 } else { 34 }
+            if g.ticks >= long { turns(mut g, .Raise) ; s.play(.Own(2), kit.How { loud: 0.7 }) }
+        }
+        .Raise => {
+            if !locked(g) {
+                g.aim = kit.vec3((g.hero.at.x * 0.55).clamp(-4.2, 4.2), 0.0, -6.4)
+                g.lane = g.hero.at.minus(g.aim).level().unit_or(kit.vec3(0.0, 0.0, 1.0))
+            }
+            if g.ticks >= raise_steps(g.gates) {
+                turns(mut g, .Down)
+                g.sends = sends(g.gates)
+                g.sent = 0
+                g.show.slammed = g.show.clock
+                s.play(.Own(0), kit.How {})
+                if in_lane(g, g.hero.at) { crash(mut g, mut s) }
+            }
+        }
+        .Down => {
+            if g.sent < g.sends && g.ticks >= 1 + g.sent * gap_steps(g.gates) {
+                if g.sent > 0 { g.show.slammed = g.show.clock ; s.play(.Own(0), kit.How { loud: 0.7, pitch: 1.15 }) }
+                g.rings.push(next_ring(g))
+                g.sent += 1
+                g.count += 1
+            }
+            if g.sent == g.sends && (g.rings.all { r => r.passed }) && g.ticks > 40 {
+                if g.gates >= GROUP * (g.strikes + 1) { turns(mut g, .Open) ; s.play(.Own(4), kit.How {}) } else { turns(mut g, .Rest) }
+            }
+        }
+        .Open => {
+            let chest = g.hero.at.plus(kit.UP.times(0.8))
+            if g.ticks > 30 && !g.hero.on_ground() && chest.far_from(HEART) < HEART_REACH {
+                g.strikes += 1
+                g.show.struck = g.show.clock
+                s.play(.Own(3), kit.How {})
+                // thrown back from the blow, unhurt
+                g.hero.steer.velocity = kit.vec3(g.hero.at.x * 1.5, 5.0, 8.5)
+                g.dazed = 26
+                turns(mut g, .Reel)
+                if g.strikes == STRIKES {
+                    ends(mut g, .Won)
+                    s.play(.Win, kit.How {})
+                }
+            } else if g.ticks >= open_steps(g.strikes) {
+                // too slow: it claps its heart shut, and then opens it once more
+                g.show.slammed = g.show.clock
+                g.show.clapped = g.show.clock
+                s.play(.Own(0), kit.How { loud: 0.8 })
+                g.safe = 0
+                turns(mut g, .Open)
+                crash(mut g, mut s)
+            }
+        }
+        .Reel => { if g.ticks >= 84 { turns(mut g, .Rest) } }
+    }
+    if g.state != .Playing { return }
+    run_rings(mut g)
+    for k in 0..g.rings.len() {
+        let r = g.rings[k]
+        if r.passed { continue }
+        let d = g.hero.at.minus(r.from).level()
+        if r.r + 0.35 < d.length() { continue }
+        g.rings[k].passed = true
+        if in_gate(r, g.hero.at) && !(r.bar && g.hero.at.y < 0.38) {
+            g.rings[k].cleared = true
+            g.gates += 1
+            g.show.cleared = g.show.clock
+            g.show.gate_at = g.hero.at
+            s.play(.Own(1), kit.How { pitch: 0.9 + 0.08 * (g.gates % GROUP).to_f32() })
+        } else if g.safe == 0 { crash(mut g, mut s) }
+        if g.state != .Playing { return }
+    }
+}
+/// Changes what the giant does, and remembers for the picture from where.
+fn turns(mut g: Play, act: Act) {
+    g.show.from = pose(g, 1.0)
+    g.act = act
+    g.ticks = 0
+    g.show.changed = g.show.clock
+}
+fn ends(mut g: Play, how: kit.State) {
+    g.state = how
+    g.show.ended = g.show.clock
+    if how == .Won && (g.best == 0 || g.steps < g.best) { g.best = g.steps }
+}
+fn crash(mut g: Play, mut s: kit.Sound) {
+    if g.safe > 0 { return }
+    g.crashes += 1
+    g.safe = 100
+    g.dazed = 24
+    g.show.hurt = g.show.clock
+    let away = g.hero.at.minus(kit.vec3(0.0, 0.0, -9.0)).level().unit_or(kit.vec3(0.0, 0.0, 1.0))
+    g.hero.steer.velocity = away.times(7.0).plus(kit.UP.times(4.5))
+    s.play(.Hit, kit.How {})
+    if g.crashes >= CRASHES {
+        ends(mut g, .Lost)
+        s.play(.Lose, kit.How {})
+    }
+}
+fn run_rings(mut g: Play) {
+    for r in mut g.rings { r.r += r.speed * kit.STEP }
+    g.rings.retain { r => r.r < 25.0 }
+}
+
+/// Whether the falling hammer or the lane behind it gets somebody who stands here.
+fn in_lane(g: Play, at: kit.Vec3) -> bool {
+    let d = at.minus(g.aim).level()
+    if d.length() < CRATER { return true }
+    let along = d.dot(g.lane)
+    along > 0.0 && beside(d, g.lane).abs() < LANE + 0.15
+}
+/// How far to the right of a way, looking along it.
+fn beside(d: kit.Vec3, way: kit.Vec3) -> f32 { d.dot(way.cross(kit.UP)) }
+fn in_gate(r: Ring, at: kit.Vec3) -> bool {
+    let d = at.minus(r.from).level()
+    d.dot(r.way) > 0.0 && beside(d, r.way).abs() < r.wide * 0.5 - 0.22
+}
+/// The next ring. Its gate is seldom where the hero stands, always in the court, and never further than one can run in the time there is.
+fn next_ring(g: Play) -> Ring {
+    let n = std.num.min(g.gates + (g.rings.count { r => !r.passed }).to_u32(), GATES - 1)
+    let (wide, speed) = (gate_wide(n), ring_speed(n))
+    let dice = kit.dice(g.seed, "gate${g.count}")
+    let d = g.hero.at.minus(g.aim).level()
+    let far = d.length().max(0.5)
+    let time = ((far - 2.0) / speed).max(0.0)
+    let run = std.f32.min((time - 0.25).max(0.0) * 6.6 * 0.62 + wide * 0.32, 5.2)
+    let shift = run * dice.range_f32(0.72, 1.0)
+    let sign: f32 = if dice.unit_f32() < 0.5 { -1.0 } else { 1.0 }
+    let right = d.unit_or(kit.vec3(0.0, 0.0, 1.0)).cross(kit.UP)
+    // first the far one on one side, then on the other, then nearer and nearer, until one lies well inside the court
+    let way = d.unit_or(kit.vec3(0.0, 0.0, 1.0))
+    for k in 0..10u32 {
+        let much = shift * (1.0 - 0.2 * (k / 2).to_f32()) * (if k % 2 == 0 { sign } else { -sign })
+        let one = d.plus(right.times(much)).unit_or(way)
+        let there = g.aim.plus(one.times(far))
+        if there.length() < COURT - 0.9 && there.z > NORTH + 1.0 { way = one ; break }
+    }
+    Ring { from: g.aim, way, wide, speed, bar: has_bar(n) }
+}
+
+/// The game's own simple player: out of the lane, into the gate, over the bar, into the heart.
+fn own_player(g: Play) -> kit.Moves {
+    if g.state == .Menu { return kit.Moves { held: kit.holding([BEGIN]) } }
+    if g.state != .Playing { return kit.Moves {} }
+    let at = g.hero.at
+    let goal = kit.vec3(0.0, 0.0, 3.0)
+    let jump = !g.hero.on_ground() && g.hero.steer.velocity.y > 0.0
+    let near: f32 = 0.25
+    match g.act {
+        .Raise => {
+            // to the side of the lane that has more room, once it stays where it is
+            if locked(g) {
+                let d = at.minus(g.aim).level()
+                let right = g.lane.cross(kit.UP)
+                let side: f32 = if at.dot(right) > 0.0 { -1.0 } else { 1.0 }
+                // once it runs it goes on that way, or it would step to and fro in the middle of the lane
+                let runs = g.hero.steer.velocity.dot(right)
+                if runs.abs() > 0.05 { side = if runs > 0.0 { 1.0 } else { -1.0 } }
+                goal = if beside(d, g.lane).abs() > LANE + 0.7 { at } else { at.plus(right.times(side * 3.0)) }
+            }
+        }
+        .Down => {
+            goal = at
+            for r in g.rings {
+                if r.passed { continue }
+                let d = at.minus(r.from).level()
+                goal = r.from.plus(r.way.times(d.dot(r.way).max(4.0)))
+                near = 0.15
+                let left = (d.length() - r.r - 0.35) / r.speed
+                if r.bar && left < 0.30 && left > 0.02 { jump = true }
+                break
+            }
+        }
+        .Open => {
+            goal = kit.vec3(0.0, 0.0, HEART.z + 0.5)
+            if at.far_from(goal) < 1.6 && g.ticks > 34 { jump = true }
+        }
+        _ => {}
+    }
+    let way = goal.minus(at).level().turned(-g.eye.yaw)
+    let held: Vec<u32> = []
+    if way.x < -near { held.push(LEFT) }
+    if way.x > near { held.push(RIGHT) }
+    if way.z < -near { held.push(AHEAD) }
+    if way.z > near { held.push(BACK) }
+    if jump { held.push(JUMP) }
+    kit.Moves { held: kit.holding(held) }
+}

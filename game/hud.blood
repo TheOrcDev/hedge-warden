@@ -1,0 +1,110 @@
+/// The words: a title, what counts while one plays, and the two ends.
+namespace game
+
+const PEARL: u32 = 0xFFF6E4
+const INK: u32 = 0x0D1630
+const GOLD: u32 = 0xF2C36B
+const CALL: u32 = 0xFFE6A6
+
+fn time_of(steps: u32) -> str {
+    let s = steps / 60
+    let rest = s % 60
+    if rest < 10 { "${s / 60}:0$rest" } else { "${s / 60}:$rest" }
+}
+
+fn hud(mut w: kit.Words, g: Play) {
+    let (pearl, gold, call) = (kit.rgb(PEARL), kit.rgb(GOLD), kit.rgb(CALL))
+    let t = g.show.clock.to_f32() * kit.STEP
+    let breath = 0.90 + 0.10 * (t * 3.2).sin()
+    if g.state == .Menu {
+        w.text(.Left, 13.0, -26.5, 6.0, pearl.faded(0.8), "THE")
+        w.text(.Left, 13.0, -18.0, 11.4, gold, "HEDGE WARDEN")
+        w.box(.Left, 13.0, -10.6, 74.0, 0.4, 0.2, gold.faded(0.8))
+        w.text(.Left, 13.0, -5.2, 4.6, pearl, "Step out of the burning lane.")
+        w.text(.Left, 13.0, 0.6, 4.6, pearl, "Run through the gate in every ring.")
+        w.text(.Left, 13.0, 6.4, 4.6, pearl, "When it kneels, jump into its heart.")
+        key(mut w, 13.0, 16.0, 15.5, "WASD")
+        w.text(.Left, 30.0, 16.0, 4.2, pearl.faded(0.85), "run")
+        key(mut w, 39.5, 16.0, 15.5, "Space")
+        w.text(.Left, 56.5, 16.0, 4.2, pearl.faded(0.85), "jump")
+        key(mut w, 68.0, 16.0, 6.4, "R")
+        w.text(.Left, 76.0, 16.0, 4.2, pearl.faded(0.85), "restart")
+        w.text(.Left, 13.0, 28.5, 5.4, call.faded(breath), "Press any key to begin")
+        return
+    }
+    let e = g.show.age(g.show.ended, 1.0)
+    if g.state == .Won {
+        if e < 1.6 { return }
+        let k = soft(1.6, 2.6, e)
+        w.text(.Left, 13.0, -18.0, 11.0, gold.faded(k), "THE MAZE IS")
+        w.text(.Left, 13.0, -6.6, 11.0, gold.faded(k), "YOURS")
+        w.box(.Left, 13.0, 0.6, 68.0, 0.4, 0.2, gold.faded(0.8 * k))
+        w.text(.Left, 13.0, 6.0, 4.8, pearl.faded(k), "$GATES gates in ${time_of(g.steps)}, ${if g.crashes == 0 { "not one hit" } else if g.crashes == 1 { "one hit" } else { "two hits" }}")
+        w.text(.Left, 13.0, 12.0, 4.4, pearl.faded(0.8 * k), if g.best == g.steps { "Your best so far" } else { "Your best: ${time_of(g.best)}" })
+        w.text(.Left, 13.0, 21.0, 5.2, call.faded(k * breath), "R to play again")
+        return
+    }
+    if g.state == .Lost {
+        if e < 1.0 { return }
+        let k = soft(1.0, 1.9, e)
+        w.text(.Left, 13.0, -18.0, 11.0, kit.rgb(0xFFA27E).faded(k), "THE HEDGE")
+        w.text(.Left, 13.0, -6.6, 11.0, kit.rgb(0xFFA27E).faded(k), "KEEPS YOU")
+        w.box(.Left, 13.0, 0.6, 68.0, 0.4, 0.2, kit.rgb(0xFFA27E).faded(0.8 * k))
+        w.text(.Left, 13.0, 6.0, 4.8, pearl.faded(k), "${g.gates} of $GATES gates, ${g.strikes} of $STRIKES strikes")
+        w.text(.Left, 13.0, 12.0, 4.4, pearl.faded(0.8 * k), if g.gates < GROUP { "Watch the ground: the lane burns first" } else if g.strikes == 0 { "Jump when you stand below its heart" } else { "It is weaker already" })
+        w.text(.Left, 13.0, 21.0, 5.2, call.faded(k * breath), "R to try again")
+        return
+    }
+    // gates: four groups of five, a sign after each for the strike
+    w.text(.TopLeft, 5.6, 5.7, 5.6, gold, "${g.gates}")
+    w.text(.TopLeft, 12.4, 6.6, 4.0, pearl.faded(0.75), "of $GATES")
+    for n in 0..GATES {
+        // it ends before the middle, where the calls stand
+        let x = 22.0 + n.to_f32() * 1.15 + (n / GROUP).to_f32() * 2.3
+        let got = n < g.gates
+        let next = n == g.gates && g.gates < GROUP * (g.strikes + 1)
+        let high: f32 = if next { 4.2 + 0.5 * (t * 6.0).sin() } else { 3.4 }
+        w.box(.TopLeft, x, 8.5 - high * 0.5, 0.75, high, 0.35, if got { kit.rgb(SPARK) } else if next { pearl } else { pearl.faded(0.25) })
+        if n % GROUP == GROUP - 1 { w.box(.TopLeft, x + 1.25, 7.6, 1.8, 1.8, 0.9, if n / GROUP < g.strikes { kit.rgb(0x7FA8FF) } else { kit.rgb(0x7FA8FF).faded(0.28) }) }
+    }
+    // three lives
+    for n in 0..CRASHES {
+        let there = n < CRASHES - g.crashes
+        let last = there && g.crashes == CRASHES - 1
+        // three small lanterns: a brass frame, a cap, and a flame while it burns
+        let x = 4.0 + n.to_f32() * 4.4
+        let brass = kit.rgb(0xC79A4A).faded(if there { 1.0 } else { 0.45 })
+        w.box(.TopRight, x + 0.85, 3.4, 1.3, 1.0, 0.4, brass)
+        w.box(.TopRight, x, 4.3, 3.0, 4.4, 0.9, brass)
+        w.box(.TopRight, x + 0.45, 4.8, 2.1, 3.4, 0.6, if there { kit.rgb(0x9A5A1C).faded(0.95) } else { kit.rgb(0x1A1410).faded(0.85) })
+        if there { w.box(.TopRight, x + 0.65, 5.5, 1.7, 2.6, 0.85, kit.rgb(0xF0A040).faded(0.75)) }
+        if there {
+            let high: f32 = if last { 2.0 + 0.5 * (t * 7.0).sin() } else { 2.3 + 0.15 * (t * 5.0 + n.to_f32() * 2.0).sin() }
+            w.box(.TopRight, x + 1.05, 7.9 - high, 0.9, high, 0.45, if last { kit.rgb(0xFF7A50) } else { kit.rgb(0xFFF2C4) })
+        }
+    }
+    // a red breath over everything when hit
+    let hurt = g.show.age(g.show.hurt, 1.0)
+    if hurt < 0.35 { w.box(.Middle, 0.0, 0.0, 400.0, 200.0, 0.0, kit.rgb(EMBER).faded(0.26 * (1.0 - hurt / 0.35))) }
+
+    if g.act == .Open {
+        let left = 1.0 - g.ticks.to_f32() / open_steps(g.strikes).to_f32()
+        say(mut w, "Its heart is open: run in and jump!", kit.rgb(0xBFD4FF), 78.0)
+        w.bar(.Bottom, 0.0, 5.0, 66.0, 1.4, left, kit.rgb(0x7FA8FF))
+    } else if g.gates == 0 && g.act == .Raise { say(mut w, "The lane burns: step aside!", kit.rgb(0xFFB890), 64.0) }
+    else if g.gates < 2 && g.act == .Down { say(mut w, "Through the gate!", kit.rgb(CALL), 46.0) }
+    else if g.act == .Down && g.gates < 12 && (g.rings.any { r => !r.passed && r.bar }) { say(mut w, "A bar in the gate: jump!", kit.rgb(0xFFB890), 58.0) }
+    else if g.act == .Reel && g.strikes < STRIKES { say(mut w, if STRIKES - g.strikes == 1 { "One more strike!" } else { "${STRIKES - g.strikes} more strikes" }, kit.rgb(0xBFD4FF), 46.0) }
+}
+fn say(mut w: kit.Words, text: str, color: kit.Color, wide: f32) {
+    // a thin line below, no box: the court stays in sight
+    // high up, before the sky: below it would lie on the very ground it warns of
+    w.text(.Top, 0.0, 6.0, 5.6, color, text)
+    w.box(.Top, 0.0, 13.2, wide * 0.50, 0.35, 0.2, color.faded(0.55))
+}
+/// A key as it looks on the keyboard, `x` from the left edge.
+fn key(mut w: kit.Words, x: f32, y: f32, wide: f32, name: str) {
+    w.box(.Left, x, y + 0.6, wide, 6.4, 1.2, kit.rgb(0x8A6A34))
+    w.box(.Left, x, y, wide, 6.0, 1.2, kit.rgb(0xF4E6C8))
+    w.text(.Left, x + wide * 0.5 - name.len().to_f32() * 1.22, y, 4.2, kit.rgb(INK), name)
+}

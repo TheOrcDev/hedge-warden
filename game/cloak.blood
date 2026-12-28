@@ -1,0 +1,184 @@
+/// The hero's cloth: a hood, a mantle over the shoulders, and a cape that flows. The cape is a book of pictures, so to say:
+/// a mesh for every moment of its wave at each of a few speeds, and `draw` takes the right one.
+namespace game
+
+const SPEEDS: u32 = 5
+const MOMENTS: u32 = 24
+pub const CAPE_FIRST: u32 = 75
+pub const HOOD: u32 = 195
+pub const MANTLE: u32 = 196
+pub const BLADE_STEEL: u32 = 197
+pub const BLADE_LIGHT: u32 = 198
+pub const HERO_BODY: u32 = 199
+
+fn cloth_shapes() -> Vec<kit.Mesh> {
+    let all: Vec<kit.Mesh> = []
+    for s in 0..SPEEDS { for k in 0..MOMENTS { all.push(cape_at(s.to_f32() / (SPEEDS - 1).to_f32(), k.to_f32() / MOMENTS.to_f32())) } }
+    all.push(hood())
+    all.push(mantle())
+    all.push(blade_steel())
+    all.push(blade_light())
+    all.push(hero_body())
+    all
+}
+
+/// Cloth over a grid of places, seen from both sides, with a colour at each place. Smooth all over; darker inside.
+/// Rows go down and places to the right, seen from its outside.
+fn sheet(mut m: kit.Mesh, at: Vec<Vec<kit.Vec3>>, light: Vec<Vec<kit.Vec3>>, round: bool, inside: f32) {
+    let (high, wide) = (at.len(), at[0].len())
+    for side in [1.0f32, -1.0f32] {
+        let first = m.corners.len().to_u32()
+        for r in 0..high {
+            for c in 0..wide {
+                let left = if c > 0 { at[r][c - 1] } else if round { at[r][wide - 2] } else { at[r][c] }
+                let right = if c + 1 < wide { at[r][c + 1] } else if round { at[r][1] } else { at[r][c] }
+                let above = at[if r > 0 { r - 1 } else { r }][c]
+                let below = at[if r + 1 < high { r + 1 } else { r }][c]
+                let out = below.minus(above).cross(right.minus(left)).unit_or(kit.UP)
+                let _ = m.painted(at[r][c], out.times(side), light[r][c].times(if side > 0.0 { 1.0 } else { inside }))
+            }
+        }
+        for r in 0..(high - 1).to_u32() {
+            for c in 0..(wide - 1).to_u32() {
+                let a = first + r * wide.to_u32() + c
+                let (b, d, e) = (a + 1, a + wide.to_u32(), a + wide.to_u32() + 1)
+                if side > 0.0 { m.join(a, d, e) ; m.join(a, e, b) } else { m.join(a, e, d) ; m.join(a, b, e) }
+            }
+        }
+    }
+}
+
+/// It hangs from y 0 down, its outside to +z. `fast`: 0 stands, 1 runs. `when`: 0 to 1, once through the wave.
+fn cape_at(fast: f32, when: f32) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let (blue, worn, gold) = (kit.rgb(0x3F6BD0).light(), kit.rgb(0x7A7060).light(), kit.rgb(0xE0B45A).light())
+    let rows: Vec<Vec<kit.Vec3>> = []
+    let lights: Vec<Vec<kit.Vec3>> = []
+    // the middle line first: where it is, and how far it leans back there
+    let (y, z) = (0.0f32, 0.0f32)
+    let count = 18u32
+    for r in 0..=count {
+        let t = r.to_f32() / count.to_f32()
+        let wave = (std.f32.TAU * (when - t * 1.15)).sin()
+        let lean = 0.10 + fast * (0.22 + 0.72 * t) + wave * t * (0.05 + 0.34 * fast)
+        if r > 0 { y -= lean.cos() * 0.98 / count.to_f32() ; z += lean.sin() * 0.98 / count.to_f32() }
+        let half = 0.175 + 0.21 * t.sqrt() + 0.05 * fast * t
+        let deep = 0.006 + (0.058 - 0.012 * fast) * t
+        let row: Vec<kit.Vec3> = []
+        let line: Vec<kit.Vec3> = []
+        for c in 0..=22u32 {
+            let u = c.to_f32() / 11.0 - 1.0
+            // folds run down, uneven, and wander a little with the wave
+            let a = u * 7.4 + 0.9 * (t * 2.6 + u * 1.7).sin() + 0.45 * fast * wave
+            let fold = 0.74 * a.sin() + 0.26 * (a * 2.3 + 1.1).sin()
+            let ripple = fast * 0.030 * t * (std.f32.TAU * (when * 2.0 - t * 2.2) + u * 4.0).sin()
+            let off = deep * fold + ripple
+            // the edges come forward round the shoulders
+            let round = -0.115 * u * u * (1.0 - 0.45 * t)
+            let hem = if r == count { -0.030 * (0.5 + 0.5 * (a * 1.0).cos()) } else { 0.0 }
+            row.push(kit.vec3(u * half + deep * 0.45 * a.cos(), y + lean.sin() * off + hem, z + round + lean.cos() * off))
+            let lit = 0.52 + 0.50 * (0.5 + 0.5 * fold)
+            let dirt = ((t - 0.62) / 0.38).clamp(0.0, 1.0) * (0.35 + 0.35 * (a * 1.7 + u * 5.0).sin().abs())
+            let color = blue.mix(worn, dirt * 0.7)
+            line.push((if r >= count - 1 { gold.mix(worn, 0.20) } else if u.abs() > 0.93 { gold } else { color }).times(lit))
+        }
+        rows.push(row)
+        lights.push(line)
+    }
+    sheet(mut m, rows, lights, false, 0.45)
+    m
+}
+
+/// Rings of cloth from the top down: half width, half depth, height, how far back, how deep its folds are.
+fn wrapped(rings: [(f32, f32, f32, f32, f32)], folds: f32, light: kit.Vec3, edge: kit.Vec3) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let rows: Vec<Vec<kit.Vec3>> = []
+    let lights: Vec<Vec<kit.Vec3>> = []
+    for n in 0..rings.len {
+        let (wide, deep, y, back, fold) = rings[n]
+        let row: Vec<kit.Vec3> = []
+        let line: Vec<kit.Vec3> = []
+        for k in 0..=36u32 {
+            let a = (k % 36).to_f32() * std.f32.TAU / 36.0
+            let f = 0.7 * (a * folds + n.to_f32() * 0.35).sin() + 0.3 * (a * (folds * 2.0 + 1.0) + 0.8).sin()
+            let r = 1.0 + fold * f
+            // seen from outside, places go to the right: from +z on towards +x
+            row.push(kit.vec3(a.sin() * wide * r, y - fold * 0.05 * f, a.cos() * deep * r + back))
+            line.push((if n + 1 == rings.len { edge } else { light }).times(0.62 + 0.38 * (0.5 + 0.5 * f)))
+        }
+        rows.push(row)
+        lights.push(line)
+    }
+    sheet(mut m, rows, lights, true, 0.35)
+    m
+}
+/// Over the shoulders, by the axes of the body; its lower edge is of brass thread.
+fn mantle() -> kit.Mesh {
+    let (blue, gold) = (kit.rgb(0x35589F).light(), kit.rgb(0xE8BE62).light().times(1.2))
+    wrapped([(0.085, 0.085, 0.575, 0.00, 0.02), (0.120, 0.110, 0.540, 0.00, 0.04), (0.205, 0.150, 0.500, 0.005, 0.05), (0.285, 0.190, 0.440, 0.010, 0.06), (0.325, 0.220, 0.365, 0.012, 0.08), (0.340, 0.235, 0.290, 0.014, 0.10), (0.345, 0.240, 0.262, 0.014, 0.11)], 7.0, blue, gold)
+}
+/// By the axes of the head, whose joint is the neck. In front it is open, and dark within.
+fn hood() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let blue = kit.rgb(0x4470D4).light()
+    let rows: Vec<Vec<kit.Vec3>> = []
+    let lights: Vec<Vec<kit.Vec3>> = []
+    let rings: Vec<(f32, f32, f32, f32)> = [(0.010f32, 0.010f32, 0.255f32, 0.262f32), (0.036, 0.034, 0.318, 0.215), (0.078, 0.080, 0.352, 0.130), (0.128, 0.140, 0.312, 0.034), (0.150, 0.160, 0.215, 0.000), (0.146, 0.156, 0.130, 0.000), (0.128, 0.138, 0.055, 0.004), (0.112, 0.118, -0.010, 0.006), (0.120, 0.120, -0.050, 0.006)]
+    for n in 0..rings.len() {
+        let (wide, deep, y, back) = rings[n]
+        let row: Vec<kit.Vec3> = []
+        let line: Vec<kit.Vec3> = []
+        for k in 0..=32u32 {
+            let a = (k % 32).to_f32() * std.f32.TAU / 32.0
+            // the opening looks to -z
+            let front = ((-a.cos() - 0.52) / 0.20).clamp(0.0, 1.0)
+            let open = front * (if n >= 3 && n <= 6 { 1.0f32 } else if n == 2 || n == 7 { 0.25 } else { 0.0 })
+            let crease = 0.018 * (a * 5.0 + y * 9.0).sin() + 0.012 * (y * 34.0 + a * 2.0).sin()
+            // round the opening the edge stands forward
+            let lip = 1.0 + 0.10 * (1.0 - (front * 2.0 - 0.7).abs()).max(0.0) * (if n >= 2 && n <= 7 { 1.0f32 } else { 0.0 })
+            let r = (1.0 + crease) * lip
+            row.push(kit.vec3(a.sin() * wide * r * (1.0 - 0.15 * open), y, a.cos() * deep * r * (1.0 - 0.62 * open) + back))
+            line.push(blue.times((0.70 + 14.0 * crease * 0.6).clamp(0.45, 1.05)).mix(kit.vec3(0.004, 0.005, 0.009), (open * 1.6).min(1.0)))
+        }
+        rows.push(row)
+        lights.push(line)
+    }
+    sheet(mut m, rows, lights, true, 0.3)
+    m
+}
+/// Leather and quilt below the cape: a coat to the knees, with a belt. By the axes of the body.
+fn hero_body() -> kit.Mesh {
+    let (leather, belt) = (kit.rgb(0xA67C54).light(), kit.rgb(0x5E4530).light())
+    let m = wrapped([(0.10, 0.09, 0.50, 0.0, 0.0), (0.185, 0.125, 0.44, 0.0, 0.01), (0.190, 0.130, 0.28, 0.0, 0.02), (0.158, 0.110, 0.10, -0.01, 0.02), (0.166, 0.118, 0.075, -0.01, 0.0), (0.168, 0.120, 0.030, -0.01, 0.0), (0.160, 0.112, 0.005, -0.01, 0.02), (0.190, 0.130, -0.12, -0.025, 0.06), (0.215, 0.145, -0.27, -0.035, 0.08), (0.222, 0.148, -0.30, -0.035, 0.09)], 6.0, leather, belt)
+    m
+}
+
+/// A real blade: ground steel with a ridge, 0.86 long from the hand up along y.
+fn blade_steel() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for (y, wide, thick) in [(0.09f32, 0.030f32, 0.0095f32), (0.14, 0.036, 0.0095), (0.50, 0.031, 0.0080), (0.80, 0.025, 0.0065), (0.95, 0.0015, 0.0010)] {
+        rows.push([kit.vec3(0.0, y, thick), kit.vec3(wide, y, 0.0), kit.vec3(0.0, y, -thick), kit.vec3(-wide, y, 0.0)])
+    }
+    skin(mut m, rows, true, true)
+    m
+}
+/// The light in its groove.
+fn blade_light() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for (y, wide, thick) in [(0.13f32, 0.0060f32, 0.0115f32), (0.45, 0.0055, 0.0100), (0.74, 0.0010, 0.0080)] {
+        rows.push([kit.vec3(0.0, y, thick), kit.vec3(wide, y, 0.0), kit.vec3(0.0, y, -thick), kit.vec3(-wide, y, 0.0)])
+    }
+    skin(mut m, rows, true, true)
+    m
+}
+
+/// Which mesh of the cape: `fast` 0 to 1, `time` in seconds.
+fn cape_mesh(fast: f32, time: f32) -> u32 {
+    let s = (fast.clamp(0.0, 1.0) * (SPEEDS - 1).to_f32() + 0.5).to_u32()
+    // always as quick, only wider when it runs: another pace would make the wave jump
+    let turns = time * 1.25
+    let k = ((turns - turns.floor()) * MOMENTS.to_f32()).to_u32() % MOMENTS
+    CAPE_FIRST + s * MOMENTS + k
+}

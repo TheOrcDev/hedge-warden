@@ -1,0 +1,150 @@
+/// Cracks that glow in the paving: they show the lane that burns, and the ground that is about to break.
+namespace game
+
+pub const CRACK_FIRST: u32 = 200
+const CRACKS: u32 = 4
+/// The dark that the heat leaves round them.
+pub const SCORCH: u32 = 204
+
+/// What the heat has done to the stone beside each crack: the same path, burnt black at the edge of the split and paler
+/// outwards, with chips that it has thrown up.
+pub const SCAR_FIRST: u32 = 226
+
+fn crack_shapes() -> Vec<kit.Mesh> {
+    let all: Vec<kit.Mesh> = []
+    for k in 0..CRACKS { all.push(crack(k.to_u64() + 40)) }
+    all.push(scorch())
+    all
+}
+fn scar_shapes() -> Vec<kit.Mesh> { [scar(40), scar(41), scar(42), scar(43)] }
+
+/// The ways of one crack, a metre along -z from 0, beginning and ending in the middle, so that any two join; each with how
+/// wide it is at its beginning and its end.
+fn crack_ways(seed: u64) -> Vec<(Vec<kit.Vec3>, f32, f32)> {
+    let r = kit.dice(seed, "crack")
+    let path: Vec<kit.Vec3> = [kit.Vec3 {}]
+    let (x, way) = (0.0f32, r.range_f32(-1.0, 1.0))
+    for n in 1..9u32 {
+        // it keeps its way for a while and then breaks off to the other side
+        if r.unit_f32() < 0.38 { way = -way * r.range_f32(0.5, 1.3) } else { way += r.range_f32(-0.35, 0.35) }
+        x = (x + way.clamp(-1.0, 1.0) * r.range_f32(0.02, 0.10)).clamp(-0.16, 0.16)
+        let back = if n > 6 { 1.0 - (n - 6).to_f32() * 0.33 } else { 1.0 }
+        path.push(kit.vec3(x * back, 0.0, -(n.to_f32() + r.range_f32(-0.38, 0.38)) / 9.0))
+    }
+    path.push(kit.vec3(0.0, 0.0, -1.0))
+    let all: Vec<(Vec<kit.Vec3>, f32, f32)> = []
+    for n in [2u64, 5, 7] {
+        let side: f32 = if r.unit_f32() < 0.5 { -1.0 } else { 1.0 }
+        let a = path[n]
+        let b = a.plus(kit.vec3(side * r.range_f32(0.09, 0.20), 0.0, r.range_f32(-0.15, 0.05)))
+        let c = b.plus(kit.vec3(side * r.range_f32(0.06, 0.18), 0.0, r.range_f32(-0.15, 0.08)))
+        all.push(([a, b, c], 0.022, 0.002))
+    }
+    all.push((path, 0.034, 0.034))
+    all
+}
+/// The glowing inside: narrow, now wider and now nearly closed, yellow where it is hottest and dark red at its edges.
+fn crack(seed: u64) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    for (path, from, to) in crack_ways(seed) { strip(mut m, path, from, to, [(-1.0, 0.0), (-0.45, 0.35), (0.0, 1.0), (0.45, 0.35), (1.0, 0.0)], 0.0, true, seed) }
+    m
+}
+fn scar(seed: u64) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    for (path, from, to) in crack_ways(seed) {
+        let much = from / 0.034
+        strip(mut m, path, 0.17 * much, 0.17 * (to / 0.034).max(0.15), [(-1.0, 0.96), (-0.55, 0.70), (-0.20, 0.14), (0.20, 0.14), (0.55, 0.70), (1.0, 0.96)], -0.012, false, seed)
+    }
+    // chips along the split, tipped up on their outer side: they catch the sun and the glow
+    let r = kit.dice(seed, "chips")
+    for _ in 0..16u32 {
+        let side: f32 = if r.unit_f32() < 0.5 { -1.0 } else { 1.0 }
+        let at = kit.vec3(side * r.range_f32(0.06, 0.20), -0.012, -r.unit_f32())
+        let (big, high, turn) = (r.range_f32(0.022, 0.065), r.range_f32(0.012, 0.045), r.range_f32(0.0, 6.28))
+        let own = kit.vec3(1.0, 0.95, 0.88).times(r.range_f32(0.45, 1.0))
+        let around: Vec<kit.Vec3> = []
+        for k in 0..4u32 { let a = turn + k.to_f32() * 1.57 ; around.push(at.plus(kit.vec3(a.sin() * big, 0.0, a.cos() * big * 0.7))) }
+        let top = at.plus(kit.vec3(-side * big * 0.25, high, 0.0))
+        for k in 0..4u64 { facet(mut m, top, around[k], around[(k + 1) % 4], own, own.times(0.4), own.times(0.4)) }
+    }
+    m
+}
+/// A flat strip along a path. `across`: places from edge to edge (-1 to 1) and how bright each is. `hot`: as a glow, whose
+/// darker parts are red.
+fn strip(mut m: kit.Mesh, path: Vec<kit.Vec3>, from: f32, to: f32, across: Vec<(f32, f32)>, y: f32, hot: bool, seed: u64) {
+    let last = path.len() - 1
+    let wide = across.len().to_u32()
+    for i in 0..path.len() {
+        let way = path[std.num.min(i + 1, last)].minus(path[if i > 0 { i - 1 } else { 0 }]).unit_or(kit.AHEAD)
+        let half = from + (to - from) * i.to_f32() / last.to_f32()
+        // where two pieces meet both have the same width
+        let ends = i == 0 || i == last
+        let pinch = if ends { 0.75f32 } else { 0.35 + 1.0 * odd(seed * 7 + i * 5) }
+        let first = m.corners.len().to_u32()
+        for c in 0..across.len() {
+            let (off, bright) = across[c]
+            let ragged = if hot || ends { 1.0f32 } else { 0.72 + 0.5 * odd(seed + i * 11 + c * 3) }
+            let at = path[i].plus(way.cross(kit.UP).times(off * half * (if hot { pinch } else { ragged }))).plus(kit.UP.times(y))
+            let light = if hot { let b = bright * (0.55 + 0.45 * pinch) ; kit.vec3(0.10 + 0.90 * b, 0.02 + 0.98 * b * b, 0.01 + 0.99 * b * b * b) } else { kit.vec3(bright, bright * 0.97, bright * 0.93) }
+            let _ = m.painted(at, kit.UP, light)
+        }
+        if i > 0 {
+            let before = first - wide
+            for c in 0..wide - 1 {
+                m.join(before + c, before + c + 1, first + c + 1)
+                m.join(before + c, first + c + 1, first + c)
+            }
+        }
+    }
+}
+/// A ragged patch one metre across.
+fn scorch() -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let middle = m.painted(kit.Vec3 {}, kit.UP, kit.vec3(1.0, 1.0, 1.0))
+    let first = m.corners.len().to_u32()
+    for k in 0..14u32 {
+        let a = k.to_f32() * std.f32.TAU / 14.0
+        let far = 0.36 + 0.16 * odd(k.to_u64() * 5 + 2)
+        let _ = m.painted(kit.vec3(a.sin() * far, 0.0, a.cos() * far), kit.UP, kit.vec3(1.6, 1.5, 1.4))
+    }
+    for k in 0..14u32 { m.join(middle, first + k, first + (k + 1) % 14) }
+    m
+}
+
+/// A ring of cracks round a place on the ground, for a blow that is about to fall there.
+fn burning_ring(mut p: kit.Picture, middle: kit.Vec3, radius: f32, color: kit.Color, heat: f32) {
+    let count = (radius * std.f32.TAU / 0.92).to_u32()
+    for n in 0..count {
+        let a = n.to_f32() * std.f32.TAU / count.to_f32()
+        let at = middle.plus(kit.vec3(a.sin() * radius, 0.030, a.cos() * radius))
+        one_crack(mut p, n % CRACKS, at.minus(kit.UP.times(0.030)), a - std.f32.HALF_PI, kit.vec3(1.4, 1.0, 1.0), color, heat)
+        // and some that run in towards the middle
+        if n % 2 == 0 { one_crack(mut p, (n + 1) % CRACKS, at.minus(kit.UP.times(0.030)), a, kit.vec3(1.1, 1.0, radius * 0.75), color, heat * 0.7) }
+    }
+}
+/// One of them with its scar. Without heat only the burnt stone is left.
+fn one_crack(mut p: kit.Picture, which: u32, at: kit.Vec3, turn: f32, size: kit.Vec3, color: kit.Color, heat: f32) {
+    // blue light comes out of the joint and burns nothing
+    let burns = color.r > color.b
+    if burns {
+        p.add(kit.Thing { shape: .Own(SCAR_FIRST + which), at: at.plus(kit.UP.times(0.034)), size, turn: about_y(turn), color: kit.rgb(0xD9CDB6), rough: 0.85, stuff: .Limestone, old: true, casts: false })
+    }
+    if heat > 0.02 { p.add(kit.Thing { shape: .Own(CRACK_FIRST + which), at: at.plus(kit.UP.times(if burns { 0.027 } else { 0.034 })), size, turn: about_y(turn), color: color.mix(if color.r > color.b { kit.rgb(0xFFC860) } else { kit.rgb(0xCFE0FF) }, 0.40), rough: 0.9, glow: 0.05 + 1.9 * heat, casts: false }) }
+}
+/// Cracks from `from` along `way`, `long` metres. `heat`: 0 cold and dark to 1 and more.
+fn burning(mut p: kit.Picture, from: kit.Vec3, way: kit.Vec3, long: f32, seed: u64, wide: f32, color: kit.Color, heat: f32) {
+    let yaw = kit.yaw_of(way)
+    for n in 0..long.ceil().to_u32() {
+        let k = seed + n.to_u64() * 3
+        // it begins close by and runs outwards
+        let here = (heat * 1.6 - 0.6 * n.to_f32() / long.max(1.0)).clamp(0.0, 1.4)
+        let flip: f32 = if odd(k + 5) < 0.5 { -1.0 } else { 1.0 }
+        let at = from.plus(way.times(n.to_f32()))
+        // turned round for the mirrored ones, or one would look at their backs
+        let (place, turn) = if flip > 0.0 { (at, yaw) } else { (at.plus(way), yaw + std.f32.PI) }
+        let which = (odd(k) * CRACKS.to_f32()).to_u32() % CRACKS
+        // it breathes, each metre by itself
+        let beat = 0.80 + 0.20 * (p.time * 7.0 + odd(k + 9) * 6.3).sin()
+        one_crack(mut p, which, place, turn, kit.vec3(wide, 1.0, 1.0), color, here * beat)
+    }
+}

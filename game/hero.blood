@@ -1,0 +1,79 @@
+/// The hero: somebody small in alabaster mail with a cobalt cape and a blade of light.
+namespace game
+
+fn hero(mut p: kit.Picture, g: Play) {
+    let s = g.show.hero(p.between)
+    let hurt = g.show.age(g.show.hurt, p.between)
+    // while nothing can hurt it blinks
+    if g.state == .Playing && g.safe > 0 && hurt > 0.4 && (g.safe / 5) % 2 == 0 { return }
+    let fallen = if g.state == .Lost { soft(0.0, 0.6, g.show.age(g.show.ended, p.between)) } else { 0.0 }
+    let run = (s.speed / 6.6).min(1.0) * (1.0 - s.lift)
+    let (swing, t) = (s.stride, p.time)
+    let bob = 0.045 * run * (swing * 2.0).cos()
+    let strike = g.show.age(g.show.struck, p.between)
+    // where the body leans: into the run, back in the air, and down when it is over
+    let lean = -0.22 * run + 0.10 * s.lift - 1.35 * fallen
+    let root = Joint { at: s.at.plus(kit.UP.times(0.66 + bob - 0.44 * fallen)), turn: about_x(lean).then(about_y(s.yaw)) }
+    let metal = Paint { color: kit.rgb(0xB88A44), rough: 0.42, metal: 1.0 }
+    let steel = Paint { color: kit.rgb(0xC9CFD6), rough: 0.26, metal: 1.0 }
+    let cloth = Paint { color: kit.rgb(0xFFFFFF), rough: 0.88, stuff: .Cloth }
+    let leather = Paint { color: kit.rgb(0x9A7350), rough: 0.62 }
+    let dark = Paint { color: kit.rgb(0x7C6048), rough: 0.78, stuff: .Cloth }
+    let chest = root.on(kit.Vec3 {}, about_y(0.16 * run * swing.sin()))
+    if !piece(mut p, "hero_body", chest.at, chest.turn, as_it_is()) { hang(mut p, HERO_BODY, chest, cloth) }
+    if !piece(mut p, "hero_mantle", chest.at, chest.turn, as_it_is()) { hang(mut p, MANTLE, chest, cloth) }
+    let head = root.on(kit.vec3(0.0, 0.545, -0.01), about_x(-lean * 0.7 + 0.04 * (t * 1.7).sin()))
+    if !piece(mut p, "hero_head", head.at, head.turn, as_it_is()) { hang(mut p, HOOD, head, cloth) }
+    // two eyes in the dark of the hood
+    for side in [-1.0f32, 1.0f32] {
+        let eye = head.on(kit.vec3(side * 0.042, 0.185, -0.082), kit.Turn {})
+        p.add(kit.Thing { shape: .Ball, at: eye.at, size: kit.vec3(0.026, 0.017, 0.016), turn: eye.turn, color: kit.rgb(0x9CC4FF), glow: 1.2, casts: false })
+    }
+    hang(mut p, cape_mesh(run.max(s.lift), t), root.on(kit.vec3(0.0, 0.475, 0.150), kit.Turn {}), cloth)
+
+    for side in [-1.0f32, 1.0f32] {
+        let phase = (swing + (if side > 0.0 { 0.0f32 } else { std.f32.PI })).sin()
+        let raise = (swing + (if side > 0.0 { 0.0f32 } else { std.f32.PI })).cos().max(0.0)
+        // legs
+        let hip = root.point(kit.vec3(side * 0.095, -0.03, 0.0))
+        let foot_in = kit.vec3(side * 0.12, 0.075 + 0.20 * raise * run + 0.22 * s.lift + 0.10 * s.lift * side, -0.34 * phase * run + 0.10 * s.lift * side)
+        let foot = s.at.plus(foot_in.plus(kit.vec3(0.0, 0.0, 0.55 * fallen)).turned(s.yaw))
+        let ahead = kit.way_of(s.yaw, 0.0)
+        let (knee, ankle) = bend(hip, foot, 0.32, 0.32, ahead)
+        if !piece(mut p, "hero_thigh", hip, standing(knee.minus(hip), ahead), as_it_is()) { show(mut p, HERO_LIMB, hip, standing(knee.minus(hip), ahead), kit.vec3(1.25, 1.0, 1.25), dark) }
+        if !piece(mut p, "hero_shin", knee, standing(ankle.minus(knee), ahead), as_it_is()) { show(mut p, HERO_LIMB, knee, standing(ankle.minus(knee), ahead), kit.vec3(1.05, 1.0, 1.05), leather) }
+        if !piece(mut p, "hero_boot", ankle, about_x(-0.5 * phase * run).then(about_y(s.yaw)), as_it_is()) { show(mut p, HERO_BOOT, ankle, about_x(-0.5 * phase * run).then(about_y(s.yaw)), kit.vec3(1.05, 1.0, 1.05), Paint { color: kit.rgb(0x54402F), ..leather }) }
+        // arms: the right one has the blade
+        let shoulder = root.point(kit.vec3(side * 0.225, 0.42, 0.0))
+        let armed = side > 0.0
+        let hand_in = if armed { kit.vec3(0.36, 0.04 + 0.06 * run, 0.10 + 0.16 * phase * run) } else { kit.vec3(-0.30, 0.02 + 0.12 * run, -0.06 + 0.22 * phase * run) }
+        // in a jump the blade goes up over the head, and comes down with the strike
+        let over = if armed { s.lift * (if strike < 0.35 { 0.0f32 } else { 1.0f32 }) } else { s.lift * 0.3 }
+        let hand_at = root.point(hand_in.mix(kit.vec3(side * 0.30, 0.88, 0.02), over))
+        let (elbow, hand) = bend(shoulder, hand_at, 0.30, 0.30, root.turn.apply(kit.vec3(side * 0.6, -0.4, 0.7)))
+        if !piece(mut p, "hero_upper", shoulder, standing(elbow.minus(shoulder), ahead), as_it_is()) { show(mut p, HERO_LIMB, shoulder, standing(elbow.minus(shoulder), ahead), kit.vec3(1.0, 0.94, 1.0), dark) }
+        if !piece(mut p, "hero_fore", elbow, standing(hand.minus(elbow), ahead), as_it_is()) { show(mut p, HERO_LIMB, elbow, standing(hand.minus(elbow), ahead), kit.vec3(0.88, 0.94, 0.88), leather) }
+        // the free hand is half closed, along the arm's own front
+        if !armed && !piece(mut p, "hero_hand", hand, standing(ahead, elbow.minus(hand)), as_it_is()) { p.ball(hand, 0.050, kit.rgb(0x54402F)) }
+        if armed {
+            let low = root.turn.apply(kit.vec3(0.28, -0.10, 0.96))
+            let high = root.turn.apply(kit.vec3(0.05, 0.75, 0.55))
+            let cut = root.turn.apply(kit.vec3(-0.2, -0.1, -1.0))
+            let way = if strike < 0.35 { high.mix(cut, soft(0.0, 0.12, strike)) } else { low.mix(high, over) }
+            let turn = standing(way, root.turn.apply(kit.RIGHT))
+if !piece(mut p, "hero_sword", hand, turn, as_it_is()) {
+                show(mut p, BLADE_STEEL, hand, turn, kit.vec3(1.0, 1.15, 1.0), steel)
+                show(mut p, HERO_HILT, hand, turn, as_it_is(), metal)
+            }
+            if !piece(mut p, "hero_hand", hand, turn, as_it_is()) { p.ball(hand, 0.050, kit.rgb(0x54402F)) }
+            show(mut p, BLADE_LIGHT, hand, turn, kit.vec3(1.0, 1.15, 1.0), light(0x6FA2FF, 1.5))
+        }
+    }
+    if s.speed > 2.0 || s.lift > 0.2 { p.trail(g.show.trail, 0.10, kit.rgb(GLOW), 1.8 * (s.speed / 6.6).min(1.0)) }
+    // dust under running feet, and where a jump ends
+    if run > 0.5 { p.stream(g.seed, "feet", s.at.plus(kit.UP.times(0.05)), kit.Burst { look: .Smoke, color: kit.rgb(0xE8D8BE), count: 5, speed: 0.6, life: 0.5, size: 0.13, falls: -0.3, bright: 0.8 }) }
+    let landed = g.show.age(g.show.landed, p.between)
+    if landed < 0.5 { p.burst(g.seed, "landed", s.at.plus(kit.UP.times(0.05)), landed, kit.Burst { look: .Smoke, color: kit.rgb(0xE8D8BE), count: 10, speed: 2.4, life: 0.5, size: 0.18, falls: 0.0, way: kit.vec3(0.0, 0.1, 0.0), spread: 0.95, bright: 0.8 }) }
+    // in the air a faint spot shows where the feet will come down
+    if s.at.y > 0.15 { p.cylinder(kit.vec3(s.at.x, 0.03, s.at.z), 0.30, 0.02, kit.rgb(0x6E6558)) }
+}

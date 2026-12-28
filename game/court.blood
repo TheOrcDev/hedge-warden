@@ -1,0 +1,431 @@
+/// Everything in the picture, and the court with the maze round it.
+namespace game
+
+// The palette. Alabaster and brass carry it, cobalt is what is good for the player, ember is what hurts.
+const ALABASTER: u32 = 0xE4DAC6
+const SHADED: u32 = 0xA79F92
+const BRASS: u32 = 0xF0B455
+const COBALT: u32 = 0x1C3FA6
+const GLOW: u32 = 0x4F8CFF
+const EMBER: u32 = 0xFF3C0A
+const SPARK: u32 = 0xFFD98A
+const LEAF: u32 = 0x47703A
+const MOSS: u32 = 0x66793A
+
+/// What a surface is like.
+@derive(Copy)
+struct Paint { color: kit.Color, rough: f32 = 0.6, metal: f32 = 0.0, stuff: kit.Stuff = kit.Stuff.Plain, glow: f32 = 0.0, casts: bool = true, old: bool = false, thin: bool = false }
+fn alabaster() -> Paint { Paint { color: kit.rgb(ALABASTER), rough: 0.60, stuff: .Limestone, old: true } }
+/// The dark stone that the giant is made of below its plates.
+fn core() -> Paint { Paint { color: kit.rgb(0x5A6282), rough: 0.7, stuff: .Stone } }
+fn shaded() -> Paint { Paint { color: kit.rgb(SHADED), rough: 0.75, stuff: .Limestone, old: true } }
+fn brass() -> Paint { Paint { color: kit.rgb(BRASS), rough: 0.36, metal: 1.0 } }
+fn cobalt() -> Paint { Paint { color: kit.rgb(COBALT), rough: 0.35 } }
+fn cloth_blue() -> Paint { Paint { color: kit.rgb(0x2348B4), rough: 0.9, stuff: .Cloth } }
+fn leaves() -> Paint { Paint { color: kit.rgb(LEAF), rough: 0.9, stuff: .Leaves } }
+fn moss() -> Paint { Paint { color: kit.rgb(MOSS), rough: 0.95, stuff: .Leaves } }
+fn light(color: u32, glow: f32) -> Paint { Paint { color: kit.rgb(color), rough: 0.4, glow, casts: false } }
+
+fn show(mut p: kit.Picture, mesh: u32, at: kit.Vec3, turn: kit.Turn, size: kit.Vec3, a: Paint) {
+    p.add(kit.Thing { shape: .Own(mesh), at, size, turn, color: a.color, glow: a.glow, rough: a.rough, metal: a.metal, stuff: a.stuff, casts: a.casts, old: a.old, thin: a.thin })
+}
+fn hang(mut p: kit.Picture, mesh: u32, j: Joint, a: Paint) { show(mut p, mesh, j.at, j.turn, as_it_is(), a) }
+
+fn picture(mut p: kit.Picture, g: Play) {
+    p.time = (g.show.clock.to_f32() - 1.0 + p.between) * kit.STEP
+    p.camera = view(g, p.between)
+    // a low sun from the right, warm; the air above the maze is thick and golden
+    // it stands behind the player's right shoulder: so the giant's front and the hero's back are in the light
+    p.sun = kit.vec3(0.74, 0.50, 0.46)
+    p.sun_color = kit.rgb(0xFFDCA8)
+    // LIFTED BY HAND because shade turns navy under the new tone curve: sky was 0x2E5C9E, shade 0.38. Back to those when the kit's
+    // own dose of blue (`cool` in thing.wgsl) is mended.
+    p.sky = kit.rgb(0x3E669C)
+    p.horizon = kit.rgb(0xD9C4AC)
+    p.shade = 0.45
+    p.haze = 210.0
+    p.mist = 0.55
+    p.mist_level = DEEP + 1.2
+    p.mist_high = 1.5
+    p.clouds = 0.38
+    p.exposure = 1.26
+    p.bloom = 1.0
+    p.vivid = 1.0
+    let end = if g.state == .Won { soft(0.2, 3.0, g.show.age(g.show.ended, p.between)) } else { 0.0 }
+    let dark = if g.state == .Lost { soft(0.2, 1.6, g.show.age(g.show.ended, p.between)) } else { 0.0 }
+    p.exposure = p.exposure * (1.0 + 0.10 * end - 0.28 * dark)
+    ground_and_stones(mut p, g)
+    maze(mut p, g)
+    warden(mut p, g)
+    danger(mut p, g)
+    rings(mut p, g)
+    hero(mut p, g)
+    effects(mut p, g)
+    hud(mut p.words, g)
+}
+
+/// The player's own eyes; on the title and after the end the camera goes slowly round.
+fn view(g: Play, between: f32) -> kit.Camera {
+    let own = g.eye.seen(between)
+    let t = (g.show.clock.to_f32() - 1.0 + between) * kit.STEP
+    let title = kit.camera(kit.vec3(1.3 + 0.5 * (t * 0.16).sin(), 1.5, 8.7), kit.vec3(-7.6, 5.6, -9.0), 58.0)
+    let c = own
+    if g.state == .Menu { return title }
+    let into = g.show.age(g.show.began, between)
+    // only the first game glides down from the title
+    if into < 1.1 && g.show.began < 1000000 && g.steps < 80 { c = title.mix(own, soft(0.0, 1.0, into)) }
+    if g.state == .Won {
+        let e = g.show.age(g.show.ended, between)
+        let a = 0.55 + e * 0.05
+        c = own.mix(beside_words(kit.vec3(a.sin() * 11.5, 2.6, -8.5 + a.cos() * 12.0), kit.vec3(0.0, 3.4, -9.0), 54.0), soft(0.5, 3.2, e))
+    }
+    if g.state == .Lost {
+        let e = g.show.age(g.show.ended, between)
+        let feet = g.show.now.at
+        c = own.mix(beside_words(feet.plus(kit.vec3(1.0, 1.25, 4.4)), kit.vec3(feet.x * 0.4, 4.6, -10.0), 62.0), soft(0.6, 2.6, e))
+    }
+    // a blow shakes the ground, a hit shakes more
+    let slam = g.show.age(g.show.slammed, between)
+    let hit = g.show.age(g.show.hurt, between)
+    let much = 0.20 * (1.0 - slam / 0.45).max(0.0) + 0.28 * (1.0 - hit / 0.5).max(0.0)
+    if much > 0.0 { c.at = c.at.plus(kit.vec3((t * 71.0).sin() * much * 0.6, (t * 93.0).sin() * much, 0.0)) }
+    if c.at.y < 0.4 { c.at.y = 0.4 }
+    c
+}
+
+/// Looks at something so that it stands in the right half of the picture; the left half is for the words.
+fn beside_words(from: kit.Vec3, to: kit.Vec3, lens: f32) -> kit.Camera { kit.camera(from, from.plus(to.minus(from).turned(0.40)), lens) }
+
+/// Which places of the balustrade have only a stump left.
+fn is_stump(k: u32) -> bool { k == 14 || k == 38 || k == 53 }
+fn ground_and_stones(mut p: kit.Picture, g: Play) {
+    let here = kit.Vec3 {}
+    let none = kit.Turn {}
+    let one = as_it_is()
+    let flat = Paint { casts: false, ..alabaster() }
+    if piece(mut p, "court_floor", here, none, one) { tint(mut p, 0xFFEFD6) } else {
+        show(mut p, TILES_ONE, here, none, one, flat)
+        show(mut p, TILES_TWO, here, none, one, Paint { color: kit.rgb(0xCDBFA6), ..flat })
+    }
+    show(mut p, INLAY, here, none, one, Paint { casts: false, ..brass() })
+    show(mut p, STAR, here, none, one, Paint { color: kit.rgb(0x2C4A8E), rough: 0.5, stuff: .Limestone, old: true, casts: false })
+    show(mut p, LOZENGES, here, none, one, Paint { color: kit.rgb(0x2C4A8E), rough: 0.5, stuff: .Limestone, old: true, casts: false })
+    show(mut p, TERRACE, here, none, one, Paint { color: kit.rgb(0xB9AE9A), ..shaded() })
+    if piece(mut p, "rail", here, none, one) {
+        for k in 0..7u32 {
+            let c = -2.36 + 4.72 * k.to_f32() / 6.0
+            let _ = piece(mut p, "rail_post", kit.vec3(c.sin() * RAIL_AT, 0.0, c.cos() * RAIL_AT), about_y(c), one)
+        }
+        // one baluster many times; three of them are broken, their stumps belong to the rail
+        for k in 0..61u32 {
+            if k % 10 == 0 || is_stump(k) { continue }
+            let c = -2.36 + 4.72 * k.to_f32() / 60.0
+            if !piece(mut p, "baluster", kit.vec3(c.sin() * RAIL_AT, 0.0, c.cos() * RAIL_AT), about_y(c), one) { break }
+        }
+    } else {
+        show(mut p, RAIL, here, none, one, alabaster())
+        show(mut p, RAIL_BRASS, here, none, one, brass())
+    }
+    show(mut p, COURT_GROWTH, here, none, one, leaf_paint())
+    show(mut p, WALK_GROWTH, here, none, one, leaf_paint())
+    show(mut p, FALLEN, here, none, one, leaf_paint())
+    // on the walk behind the balustrade: arches that frame the maze, statues between them, clipped trees
+    for (k, a) in [(0u64, 0.62f32), (1, 1.72), (2, -0.62), (3, -1.72), (4, 3.14159)] {
+        let at = kit.vec3(a.sin() * 14.4, -0.36, a.cos() * 14.4)
+        let turn = about_y(a + std.f32.PI)
+        // the one behind the giant is three times as large, a gate for it alone
+        let size = if k == 4 { 1.0f32 } else { 1.0f32 }
+        if k == 4 { continue }
+        let words = if k != 2 { 0.0f32 } else if g.state == .Menu { 1.0 } else if g.show.began < 1000000 && g.steps < 80 { 1.0 - soft(0.0, 1.0, g.show.age(g.show.began, p.between)) } else { 0.0 }
+        if piece(mut p, "arch", at, turn, even(size)) {
+            let last = p.things.len() - 1
+            p.things[last].color = kit.rgb(0xFFFFFF).mix(kit.rgb(0x7C7E8C), words)
+        } else {
+            show(mut p, ARCH, at, turn, even(size), alabaster())
+            show(mut p, ARCH_BRASS, at, turn, even(size), brass())
+        }
+        show(mut p, ARCH_IVY, at, turn, even(size), leaf_paint())
+        let sway = 0.05 * (p.time * 0.9 + a).sin()
+        show(mut p, BANNER_CLOTH + ((p.time * 0.45 + a) * BANNER_MOMENTS.to_f32()).abs().to_u32() % BANNER_MOMENTS, at.plus(kit.UP.times(6.72)), about_x(sway * 0.5).then(turn), as_it_is(), Paint { color: kit.rgb(0xFFFFFF), rough: 0.9, stuff: .Cloth })
+        show(mut p, BANNER_ROD, at.plus(kit.UP.times(6.72)), turn, as_it_is(), Paint { color: kit.rgb(0x9C7638), rough: 0.45, metal: 1.0 })
+    }
+    for (k, a) in [(0u64, 0.0f32), (1, 1.17), (2, -1.17), (3, 2.28), (4, -2.28)] {
+        let at = kit.vec3(a.sin() * 13.9, -0.36, a.cos() * 13.9)
+        let turn = about_y(a + std.f32.PI)
+        if piece(mut p, "statue", at, turn, one) { tint(mut p, 0xD6CBB6) } else {
+            show(mut p, STATUE, at, turn, one, Paint { color: kit.rgb(0xCFC7B2), ..alabaster() })
+            show(mut p, STATUE_BRASS, at, turn, one, brass())
+        }
+    }
+    for (k, a) in [(0u32, 0.30f32), (1, -0.30), (2, 0.94), (3, -0.94), (4, 1.42), (5, -1.42), (6, 2.02), (7, -2.02)] {
+        let at = kit.vec3(a.sin() * 13.6, -0.36, a.cos() * 13.6)
+        if !piece(mut p, "urn", at, about_y(k.to_f32()), one) { show(mut p, URN, at, none, kit.vec3(1.15, 1.0, 1.15), alabaster()) }
+        show(mut p, CONE_BODY, at.plus(kit.UP.times(0.55)), about_y(k.to_f32()), one, Paint { color: kit.rgb(0x35502A), ..leaves() })
+        show(mut p, CONE_LEAVES, at.plus(kit.UP.times(0.55)), about_y(k.to_f32()), one, leaf_paint())
+    }
+}
+/// Down below: rings of hedges with ways through them, cypresses, pavilions, and mist in between.
+fn maze(mut p: kit.Picture, g: Play) {
+    p.cylinder(kit.vec3(0.0, DEEP - 0.5, 0.0), 150.0, 1.0, kit.rgb(0x5B6B3E))
+    p.of(.Grass)
+    let few = g.detail == 0
+    let r = kit.dice(5, "maze")
+    for (radius, count) in [(21.5f32, 20u32), (26.5, 25), (32.0, 31), (38.5, 37), (46.0, 44)] {
+        let tall = 1.75 + (radius - 21.5) * 0.035
+        for k in 0..count {
+            let (gap, cross) = (r.unit_f32(), r.unit_f32())
+            let a = (k.to_f32() + 0.5) * std.f32.TAU / count.to_f32()
+            if few && radius > 40.0 { continue }
+            let high = tall * (1.0 + 0.12 * (r.unit_f32() - 0.5))
+            if gap > 0.17 { hedge_at(mut p, kit.vec3(a.sin() * radius, DEEP, a.cos() * radius), about_y(a), kit.vec3(1.01, high * 0.555, 1.0)) }
+            // a wall across, from ring to ring
+            if cross < 0.22 { hedge_at(mut p, kit.vec3(a.sin() * (radius + 2.7), DEEP, a.cos() * (radius + 2.7)), about_y(a + std.f32.HALF_PI), kit.vec3(0.69, high * 0.545, 1.0)) }
+        }
+    }
+    for k in 0..26u32 {
+        let (a, far, big) = (r.range_f32(0.0, std.f32.TAU), r.range_f32(23.5, 52.0), r.range_f32(1.25, 1.9))
+        let foot = kit.vec3(a.sin() * far, DEEP, a.cos() * far)
+        show(mut p, CYPRESS, foot, about_y(a * 3.0), even(big), Paint { color: kit.rgb(0x30482A), casts: far < 34.0, ..leaves() })
+        if in_sight(p, foot.plus(kit.UP.times(5.0)), 7.0) { show(mut p, CYPRESS_LEAVES, foot, about_y(a * 3.0), even(big), leaf_paint()) }
+    }
+    // old trees stand round the maze
+    let t = kit.dice(21, "trees")
+    for k in 0..30u32 {
+        let a = (k.to_f32() + t.range_f32(-0.35, 0.35)) * std.f32.TAU / 30.0
+        let (far, big) = (t.range_f32(49.0, 60.0), t.range_f32(0.95, 1.45))
+        let foot = kit.vec3(a.sin() * far, DEEP, a.cos() * far)
+        if !in_sight(p, foot.plus(kit.UP.times(6.0)), 8.0) { continue }
+        let turn = about_y(a * 7.0)
+        show(mut p, TREE_WOOD, foot, turn, even(big), Paint { color: kit.rgb(0x5B4A38), rough: 0.9, stuff: .Wood, casts: false })
+        show(mut p, TREE_BODY, foot, turn, even(big), Paint { color: kit.rgb(0x3C5630), casts: false, ..leaves() })
+        show(mut p, TREE_LEAVES, foot, turn, even(big), leaf_paint())
+    }
+    // what looks out of the mist: lonely arches
+    for (x, z, turn, big) in [(-15.0f32, -37.0f32, 0.3f32, 1.7f32), (18.0, -41.0, -0.3, 1.9), (-31.0, -14.0, 1.2, 1.7), (33.0, -8.0, -1.2, 1.7), (24.0, 30.0, 0.6, 1.6), (-23.0, 32.0, -0.6, 1.6)] {
+        let at = kit.vec3(x, DEEP, z)
+        if !piece(mut p, "arch_far", at, about_y(turn), even(big)) {
+            show(mut p, ARCH, at, about_y(turn), even(big), alabaster())
+            show(mut p, ARCH_BRASS, at, about_y(turn), even(big), brass())
+        }
+        show(mut p, ARCH_IVY, at, about_y(turn), even(big), leaf_paint())
+    }
+    // thin wisps come over the balustrade
+    let v = kit.dice(9, "wisps")
+    for k in 0..(if few { 6u32 } else { 16u32 }) {
+        let (a, far, size, kind) = (v.range_f32(0.0, std.f32.TAU), v.range_f32(15.5, 20.0), v.range_f32(4.5, 7.5), v.unit_f32())
+        let turned = a + p.time * 0.012 * (0.5 + kind)
+        let at = kit.vec3(turned.sin() * far, 0.2 + 0.9 * kind, turned.cos() * far)
+        p.sprite(kit.Sprite { look: .Smoke, at, tail: at, size, color: kit.rgb(0xF6DCC0), bright: 0.8, fade: 0.08, kind: kind + k.to_f32() })
+    }
+    // mist lies between the hedges and drifts
+    let m = kit.dice(7, "mist")
+    for k in 0..(if few { 16u32 } else { 44u32 }) {
+        let (a, far, size, kind) = (m.range_f32(0.0, std.f32.TAU), m.range_f32(21.0, 48.0), m.range_f32(7.0, 12.0), m.unit_f32())
+        let turned = a + p.time * 0.006 * (0.5 + kind)
+        let at = kit.vec3(turned.sin() * far, DEEP + 2.4 + 2.2 * kind, turned.cos() * far)
+        p.sprite(kit.Sprite { look: .Smoke, at, tail: at, size, color: kit.rgb(0xF2D3B4), bright: 0.8, fade: 0.13, kind: kind + k.to_f32() })
+    }
+}
+
+/// What lights up on the ground before the hammer falls, and what breaks out when it does.
+fn danger(mut p: kit.Picture, g: Play) {
+    let along = g.lane
+    let yaw = kit.yaw_of(along)
+    let turn = about_y(yaw)
+    let far = court_edge(g.aim, along)
+    if g.state == .Playing && g.act == .Raise {
+        let whole = raise_steps(g.gates).to_f32()
+        let k = ((g.ticks.to_f32() - 1.0 + p.between) / whole).clamp(0.0, 1.0)
+        let set = locked(g)
+        let beat = 0.5 + 0.5 * (k * k * 42.0).sin()
+        let (ember, amber) = (kit.rgb(EMBER), kit.rgb(0xFF9A20))
+        let color = if set { ember } else { amber }
+        let heat = if set { 0.80 + 0.25 * beat } else { 0.30 + 0.55 * k }
+        // both edges of the lane tear open, and thinner ones run through its middle as the blow comes nearer
+        for side in [-1.0f32, 1.0f32] { burning(mut p, g.aim.plus(kit.vec3(side * LANE, 0.0, 0.0).turned(yaw)), along, far, if side > 0.0 { 11 } else { 23 }, 1.5, color, heat) }
+        // the middle breaks open only when the blow is near
+        if k > 0.45 { for side in [-0.42f32, 0.36f32] { burning(mut p, g.aim.plus(along.times(0.5)).plus(kit.vec3(side * LANE, 0.0, 0.0).turned(yaw)), along, far - 0.5, if side > 0.0 { 37 } else { 51 }, 0.8, color, (k - 0.45) * 1.8 * heat) } }
+        for n in 0..5u32 {
+            let there = far * (n.to_f32() + 0.5) / 5.0
+            p.stream(g.seed + 20 + n.to_u64(), "embers", g.aim.plus(along.times(there)).plus(kit.UP.times(0.05)), kit.Burst { color, count: 9, speed: 1.3 + 1.6 * k, life: 1.1, size: 0.035, falls: -1.2, way: kit.UP, spread: 0.55, bright: 3.0 + 4.0 * k })
+            p.lamp(g.aim.plus(along.times(there)).plus(kit.UP.times(0.35)), color, 3.6, 0.25 + 0.65 * k)
+            for side in [-1.0f32, 1.0f32] {
+                let spot = g.aim.plus(along.times(there + 0.6 * odd(n.to_u64() + 4))).plus(kit.vec3(side * LANE, 0.12, 0.0).turned(yaw))
+                p.sprite(kit.Sprite { look: .Dust, at: spot, tail: spot, size: 1.15, color, bright: (0.30 + 0.55 * k) * (0.8 + 0.2 * (p.time * 5.0 + n.to_f32() * 2.0 + side).sin()), fade: 0.8 })
+            }
+        }
+        burning_ring(mut p, g.aim, CRATER, ember, 0.45 + 0.65 * k)
+        p.stream(g.seed + 31, "heat", g.aim.plus(kit.UP.times(0.1)), kit.Burst { look: .Smoke, color: kit.rgb(0xC9A184), count: 9, speed: 1.1, life: 1.4, size: 0.42, falls: -0.8, way: kit.UP, spread: 0.6, bright: 0.45 * k })
+        p.lamp(g.aim.plus(kit.UP.times(0.7)), ember, 7.0, 0.5 + 1.2 * k)
+    }
+    // after the blow the lane cools down, and the soot stays until the next one
+    if g.state == .Playing && g.act == .Down {
+        let cold = (g.show.age(g.show.changed, p.between) / 1.8).min(1.0)
+        for side in [-1.0f32, 1.0f32] { burning(mut p, g.aim.plus(kit.vec3(side * LANE, 0.0, 0.0).turned(yaw)), along, far, if side > 0.0 { 11 } else { 23 }, 1.5, kit.rgb(EMBER), 0.8 * (1.0 - cold)) }
+    }
+    // stones stand up out of the lane where the blow went
+    let age = g.show.age(g.show.changed, p.between)
+    if g.act == .Down && age < 1.3 {
+        let count = (far / 0.62).to_u32()
+        for n in 0..count {
+            for side in [-1.0f32, 0.0f32, 1.0f32] {
+                let k = n * 3 + (side + 1.0).to_u32()
+                let (one, two) = (odd(k.to_u64() + 11), odd(k.to_u64() + 57))
+                let there = 0.8 + n.to_f32() * 0.62 + one * 0.3
+                // the split runs out from the hammer
+                let since = age - there * 0.012
+                let up = soft(0.0, 0.07, since) * (1.0 - soft(0.45, 1.0, since))
+                if up <= 0.01 { continue }
+                let at = g.aim.plus(along.times(there)).plus(kit.vec3(side * LANE * 0.62 + (two - 0.5) * 0.5, 0.0, 0.0).turned(yaw))
+                blade(mut p, at, yaw + (two - 0.5) * 2.4 + std.f32.PI, (0.55 + 0.75 * one) * up)
+            }
+        }
+        if age < 0.6 { p.lamp(g.aim.plus(along.times(2.0)).plus(kit.UP), kit.rgb(0xFF8A40), 12.0, 3.0 * (1.0 - age / 0.6)) }
+    }
+}
+fn blade(mut p: kit.Picture, at: kit.Vec3, yaw: f32, high: f32) {
+    // which one stands where is fixed by its place, so that none changes while it rises
+    let k = (odd((at.x * 31.0 + 900.0).abs().to_u64() + (at.z * 17.0 + 900.0).abs().to_u64() * 7) * SHARDS.to_f32()).to_u32() % SHARDS
+    let (foot, size) = (at.minus(kit.UP.times(0.35 * (1.0 - high.min(1.0)))), kit.vec3(1.0, high.max(0.02), 1.0))
+    if piece(mut p, if k % 3 == 0 { "blade_a" } else if k % 3 == 1 { "blade_b" } else { "blade_c" }, foot, about_y(yaw), size) { return }
+    show(mut p, SHARD_FIRST + k, foot, about_y(yaw), size, Paint { color: kit.rgb(0xD9CDB6), rough: 0.8, stuff: .Limestone, old: true })
+}
+/// How far it is from here to the balustrade.
+fn court_edge(from: kit.Vec3, way: kit.Vec3) -> f32 {
+    let (b, c) = (from.dot(way), from.dot(from) - COURT * COURT)
+    -b + (b * b - c).max(0.0).sqrt()
+}
+
+/// The rings of blades that run outwards, and the gate in each.
+fn rings(mut p: kit.Picture, g: Play) {
+    for n in 0..g.rings.len() {
+        let r = g.rings[n]
+        let now = r.r - r.speed * kit.STEP * (1.0 - p.between)
+        let gone = if r.passed { 1.0 - 0.85 * soft(0.2, 2.6, now - g.show.now.at.minus(r.from).level().length()) } else { 1.0 }
+        // blades stand at fixed places and only rise and sink as the ring goes by
+        let first = std.num.max(((now - 1.5) / 0.55).ceil().to_i32(), 3)
+        let last = ((now + 0.45) / 0.55).floor().to_i32()
+        for row in first..=last {
+            let radius = row.to_f32() * 0.55
+            let off = radius - now
+            let up = if off > 0.0 { 1.0 - off / 0.5 } else { 1.0 + off / 1.55 }
+            let count = (radius * std.f32.TAU / 0.72).to_u32()
+            for k in 0..count {
+                let a = (k.to_f32() + 0.5 * (row % 2).to_f32()) * std.f32.TAU / count.to_f32()
+                let way = kit.vec3(a.sin(), 0.0, a.cos())
+                let at = r.from.plus(way.times(radius))
+                if at.length() > COURT + 0.2 || at.z < NORTH { continue }
+                if way.dot(r.way) > 0.0 && beside(way.times(radius), r.way).abs() < r.wide * 0.5 + 0.12 { continue }
+                let one = odd((row * 131 + k.to_i32()).to_u64())
+                blade(mut p, at, a, up.max(0.0) * (0.72 + 0.50 * one) * gone)
+            }
+        }
+        // a line of ember where it is just breaking up
+        let marks = 64u32
+        for k in 0..marks {
+            let (a, b) = (k.to_f32() * std.f32.TAU / marks.to_f32(), (k + 1).to_f32() * std.f32.TAU / marks.to_f32())
+            let (one, two) = (kit.vec3(a.sin(), 0.0, a.cos()), kit.vec3(b.sin(), 0.0, b.cos()))
+            let at = r.from.plus(two.times(now + 0.35))
+            if at.length() > COURT || at.z < NORTH { continue }
+            if two.dot(r.way) > 0.0 && beside(two.times(now), r.way).abs() < r.wide * 0.5 { continue }
+            p.sprite(kit.Sprite { look: .Spark, at: at.plus(kit.UP.times(0.10)), tail: r.from.plus(one.times(now + 0.35)).plus(kit.UP.times(0.10)), size: 0.20, color: kit.rgb(EMBER), bright: 2.2 })
+        }
+        gate(mut p, g, r, now)
+    }
+}
+/// Two posts with a bow between them that glide along with the ring; in the middle the spark that one runs for.
+fn gate(mut p: kit.Picture, g: Play, r: Ring, now: f32) {
+    let middle = r.from.plus(r.way.times(now))
+    let yaw = kit.yaw_of(r.way)
+    let turn = about_y(yaw)
+    let by = if r.passed { now - g.show.now.at.minus(r.from).level().length() } else { 0.0 }
+    let out = (1.0 - soft(COURT - 0.6, COURT + 1.2, middle.length())) * (1.0 - soft(0.4, 2.2, by))
+    let side = r.way.cross(kit.UP)
+    // the way it will take, on the ground, for the eye to follow
+    let edge = court_edge(r.from, r.way)
+    if edge > now + 0.5 && !r.passed {
+        for s in [-1.0f32, 1.0f32] {
+            // blue light lies on the stone along the way through, soft, and drifts towards the gate
+            let from = now + 0.6
+            let steps = ((edge - from) / 0.55).max(0.0).to_u32()
+            for k in 0..steps {
+                let turns = p.time * 0.8 + odd(k.to_u64() + 7)
+                let flow = turns - turns.floor()
+                let far = from + (k.to_f32() + 1.0 - flow) * 0.55
+                let left = (1.0 - (far - now) / 11.0).clamp(0.35, 1.0)
+                let at = r.from.plus(r.way.times(far)).plus(side.times(s * r.wide * 0.5))
+                if k == 1 || k == 6 { p.lamp(at.plus(kit.UP.times(0.35)), kit.rgb(GLOW), 3.4, 1.1 * left) }
+                p.sprite(kit.Sprite { look: .Dust, at: at.plus(kit.UP.times(0.05)), tail: at.plus(kit.UP.times(0.05)).minus(r.way.times(0.5)), size: 0.40 + 0.10 * odd(k.to_u64() + 3), color: kit.rgb(GLOW), bright: 2.6 * left, fade: 0.9 })
+                if k % 3 == 0 { p.sprite(kit.Sprite { look: .Spark, at: at.plus(kit.UP.times(0.10 + 0.45 * flow)), tail: at.plus(kit.UP.times(0.07 + 0.45 * flow)), size: 0.035, color: kit.rgb(0xAFC8FF), bright: 3.0 * left * (1.0 - flow) }) }
+            }
+        }
+    }
+    if out <= 0.02 { return }
+    for s in [-1.0f32, 1.0f32] {
+        let at = middle.plus(side.times(s * (r.wide * 0.5 + 0.22)))
+        show(mut p, POST_STONE, at, turn, kit.vec3(1.0, out, 1.0), alabaster())
+        show(mut p, POST, at, turn, kit.vec3(1.0, out, 1.0), old_brass())
+        crystal(mut p, at.plus(kit.UP.times(2.62 * out)), p.time * 2.0, 0.24 * out, GLOW)
+    }
+    show(mut p, GATE_TOP, middle, turn, kit.vec3(r.wide + 0.44, out, 1.0), old_brass())
+    if r.bar {
+        // the bar to jump over: ember, for it hurts
+        p.add(kit.Thing { shape: .Box, at: middle.plus(kit.UP.times(0.30)), size: kit.vec3(r.wide + 0.1, 0.13, 0.13), turn, color: kit.rgb(EMBER), glow: 1.5, casts: false })
+        for s in 0..5u32 { show(mut p, BLADE_STONE, middle.plus(side.times((s.to_f32() - 2.0) * r.wide * 0.21)), about_y(yaw + s.to_f32()), kit.vec3(0.55, 0.22 * out, 0.55), alabaster()) }
+    }
+    if !r.passed {
+        let spark = middle.plus(kit.UP.times((if r.bar { 1.75f32 } else { 1.15f32 }) + 0.10 * (p.time * 4.0).sin()))
+        crystal(mut p, spark, p.time * 3.0, 0.27, 0xFFB52E)
+        p.stream(g.seed, "spark", spark, kit.Burst { color: kit.rgb(SPARK), count: 16, speed: 1.6, life: 0.7, size: 0.05, falls: 1.0, bright: 7.0 })
+        p.lamp(spark, kit.rgb(SPARK), 6.0, 1.3)
+    }
+}
+
+fn old_brass() -> Paint { Paint { color: kit.rgb(0xA57F45), rough: 0.50, metal: 1.0, stuff: .Metal } }
+/// A cut stone that is lit from within: its sides differ, a soft light lies round it, and a small bright heart shows.
+fn crystal(mut p: kit.Picture, at: kit.Vec3, turn: f32, size: f32, color: u32) {
+    show(mut p, GEM, at, about_y(turn), even(size), Paint { color: kit.rgb(color), rough: 0.10, glow: 0.45, casts: false })
+    p.sprite(kit.Sprite { look: .Dust, at, tail: at, size: size * 1.3, color: kit.rgb(color).mix(kit.rgb(0xFFFFFF), 0.35), bright: 1.3, fade: 0.7 })
+    p.sprite(kit.Sprite { look: .Dust, at, tail: at, size: size * 4.2, color: kit.rgb(color), bright: 0.45, fade: 0.8 })
+}
+
+/// Sparks, dust and light that a moment leaves behind.
+fn effects(mut p: kit.Picture, g: Play) {
+    let blow = g.show.age(g.show.slammed, p.between)
+    if blow < 2.6 {
+        let at = g.aim.plus(kit.UP.times(0.2))
+        p.burst(g.seed, "dust", at, blow, kit.Burst { look: .Smoke, color: kit.rgb(0xE2CDB0), count: 26, speed: 6.5, life: 2.0, size: 1.0, falls: -0.2, way: kit.vec3(0.0, 0.25, 0.4), spread: 0.95, bright: 0.9 })
+        p.burst(g.seed + 1, "grit", at, blow, kit.Burst { color: kit.rgb(0xFFB060), count: 70, speed: 13.0, life: 0.9, size: 0.06, spread: 0.8, bright: 7.0 })
+        p.burst(g.seed + 9, "rolls", at, blow, kit.Burst { look: .Smoke, color: kit.rgb(0xD8C4A6), count: 34, speed: 9.5, life: 1.1, size: 0.75, falls: 0.0, way: kit.vec3(0.0, 0.04, 0.0), spread: 0.98, bright: 0.85 })
+        if blow < 1.6 { burning_ring(mut p, g.aim, CRATER * 0.92, kit.rgb(EMBER), 0.9 * (1.0 - blow / 1.6)) }
+    }
+    let gate = g.show.age(g.show.cleared, p.between)
+    if gate < 1.0 {
+        let at = g.show.gate_at.plus(kit.UP.times(1.1))
+        p.burst(g.seed + 2, "cleared", at, gate, kit.Burst { color: kit.rgb(SPARK), count: 60, speed: 7.0, life: 0.9, size: 0.055, falls: 5.0, bright: 9.0 })
+        p.burst(g.seed + 3, "cleared", at, gate, kit.Burst { color: kit.rgb(GLOW), count: 24, speed: 4.5, life: 0.8, size: 0.07, falls: -2.0, bright: 5.0 })
+        p.ring(g.show.now.at.plus(kit.UP.times(0.15 + 1.6 * gate)), about_x(std.f32.HALF_PI), 0.6 + 1.1 * gate, 0.07, kit.rgb(SPARK), 3.0 * (1.0 - gate))
+        p.lamp(at, kit.rgb(SPARK), 8.0, 2.0 * (1.0 - gate))
+    }
+    let hurt = g.show.age(g.show.hurt, p.between)
+    if hurt < 0.8 {
+        let at = g.show.now.at.plus(kit.UP.times(0.8))
+        p.burst(g.seed + 4, "hurt", at, hurt, kit.Burst { color: kit.rgb(EMBER), count: 44, speed: 7.0, life: 0.7, size: 0.07, bright: 6.0 })
+        p.lamp(at, kit.rgb(EMBER), 7.0, 2.5 * (1.0 - hurt / 0.8))
+    }
+    let struck = g.show.age(g.show.struck, p.between)
+    if struck < 2.0 {
+        p.burst(g.seed + 5, "struck", HEART, struck, kit.Burst { color: kit.rgb(0x8FB8FF), count: 130, speed: 13.0, life: 1.4, size: 0.08, falls: 4.0, way: kit.vec3(0.0, 0.4, 1.0), spread: 0.85, bright: 9.0 })
+        p.burst(g.seed + 6, "struck", HEART, struck, kit.Burst { color: kit.rgb(SPARK), count: 70, speed: 9.0, life: 1.8, size: 0.06, falls: 6.0, bright: 9.0 })
+        if struck < 0.7 {
+            p.ring(HEART, kit.Turn {}, 0.6 + 9.0 * struck, 0.35, kit.rgb(0xBFD6FF), 4.0 * (1.0 - struck / 0.7))
+            p.lamp(HEART.plus(kit.vec3(0.0, 0.5, 2.0)), kit.rgb(0x9CC0FF), 20.0, 6.0 * (1.0 - struck / 0.7))
+        }
+    }
+    if g.state == .Won {
+        let e = g.show.age(g.show.ended, p.between)
+        p.stream(g.seed + 7, "rises", kit.vec3(0.0, 1.0, -9.5), kit.Burst { look: .Dust, color: kit.rgb(SPARK), count: 90, speed: 3.0, life: 5.0, size: 0.13, falls: -1.0, spread: 0.9, bright: 5.0 * soft(0.5, 2.5, e) })
+    }
+    // seeds and dust in the low light
+    p.motes(g.seed, "pollen", kit.vec3(0.0, 0.75, -1.0), kit.vec3(26.0, 1.3, 24.0), if g.detail == 0 { 20 } else { 60 }, kit.rgb(0xFFE0A0), 1.1)
+}

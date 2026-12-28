@@ -1,0 +1,8 @@
+# Nothing happens on the title until somebody presses a key.
+seed 1
+wait 300
+expect state = menu
+expect gates = 0
+expect hero.z = 4
+tap ahead
+expect state = playing

@@ -1,0 +1,66 @@
+/// Stone that breaks out of the floor: slabs of the paving stood on end, broken off, with rubble at their feet.
+namespace game
+
+pub const SHARD_FIRST: u32 = 205
+const SHARDS: u32 = 4
+
+fn shard_shapes() -> Vec<kit.Mesh> {
+    let all: Vec<kit.Mesh> = []
+    for k in 0..SHARDS {
+        let m = kit.Mesh.new()
+        let r = kit.dice(k.to_u64() + 70, "shard")
+        // one tall slab, one or two lower ones that lean on it
+        one_shard(mut m, mut r, kit.vec3(0.0, 0.0, 0.0), 1.35, 0.30, 0.15, 0.20)
+        one_shard(mut m, mut r, kit.vec3(0.26, 0.0, 0.07), 0.80, 0.19, 0.12, 0.34)
+        if k % 2 == 0 { one_shard(mut m, mut r, kit.vec3(-0.25, 0.0, 0.10), 0.55, 0.16, 0.13, 0.42) }
+        for _ in 0..5u32 {
+            let a = r.range_f32(0.0, std.f32.TAU)
+            let far = r.range_f32(0.28, 0.52)
+            let big = r.range_f32(0.05, 0.11)
+            one_shard(mut m, mut r, kit.vec3(a.sin() * far, 0.06, a.cos() * far), big * 1.6, big, big * 0.9, 0.5)
+        }
+        all.push(m)
+    }
+    all
+}
+/// Flat sides, a slanting break on top, pale where it is freshly broken and brown where it stood in the earth.
+/// `lean`: how far its top stands towards +z, as a share of its height.
+fn one_shard(mut m: kit.Mesh, mut r: std.rand.Rng, foot: kit.Vec3, high: f32, wide: f32, thick: f32, lean: f32) {
+    let sides = 5u64 + r.below(2)
+    let turn = r.range_f32(0.0, 1.0)
+    let rings: Vec<Vec<kit.Vec3>> = []
+    let slant = r.range_f32(-0.55, 0.55)
+    let shift = r.range_f32(-0.10, 0.10)
+    for (t, k) in [(-0.22f32, 1.12f32), (0.0, 1.05), (0.42, 0.95), (0.80, 0.80), (1.0, 0.52)] {
+        let row: Vec<kit.Vec3> = []
+        for n in 0..sides {
+            let a = (n.to_f32() + turn) * std.f32.TAU / sides.to_f32()
+            let far = k * (0.84 + 0.32 * odd(n * 13 + (t * 10.0 + 30.0).to_u64() * 7 + (high * 100.0).to_u64()))
+            let (x, z) = (a.sin() * wide * far, a.cos() * thick * far)
+            let y = high * t + (if t > 0.7 { x / wide.max(0.01) * slant * high * 0.20 } else { 0.0 })
+            row.push(foot.plus(kit.vec3(x + shift * high * t, y, z + lean * high * t.max(0.0) * (0.55 + 0.45 * t))))
+        }
+        rings.push(row)
+    }
+    let (earth, stone, fresh) = (kit.vec3(0.34, 0.25, 0.17), kit.vec3(0.78, 0.74, 0.68), kit.vec3(1.12, 1.08, 1.0))
+    for j in 0..rings.len() - 1 {
+        for n in 0..sides {
+            let (a, b, c, d) = (rings[j][n], rings[j][(n + 1) % sides], rings[j + 1][(n + 1) % sides], rings[j + 1][n])
+            // each side is another break: some of them weathered, some fresh
+            let own = 0.80 + 0.35 * odd(n * 5 + j * 3 + (high * 37.0).to_u64())
+            let (low, up) = (if j == 0 { earth } else if j == 1 { earth.mix(stone, 0.55) } else { stone }, if j == 0 { earth.mix(stone, 0.55) } else if j == 3 { fresh } else { stone })
+            facet(mut m, a, b, c, low.times(own), low.times(own), up.times(own))
+            facet(mut m, a, c, d, low.times(own), up.times(own), up.times(own))
+        }
+    }
+    let top = rings[rings.len() - 1]
+    let middle = kit.Vec3 {}
+    for v in top { middle = middle.plus(v.times(1.0 / sides.to_f32())) }
+    middle = middle.plus(kit.UP.times(high * 0.05))
+    for n in 0..sides { facet(mut m, middle, top[n], top[(n + 1) % sides], fresh, fresh, fresh) }
+}
+fn facet(mut m: kit.Mesh, a: kit.Vec3, b: kit.Vec3, c: kit.Vec3, x: kit.Vec3, y: kit.Vec3, z: kit.Vec3) {
+    let n = b.minus(a).cross(c.minus(a)).unit_or(kit.UP)
+    let (i, j, k) = (m.painted(a, n, x), m.painted(b, n, y), m.painted(c, n, z))
+    m.join(i, j, k)
+}

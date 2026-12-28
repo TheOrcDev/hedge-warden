@@ -1,0 +1,49 @@
+/// The banners below the arches: heavy cloth that hangs in folds, faded by the sun and frayed at its end, with a sun
+/// stitched on. A book of moments, as the cape.
+namespace game
+
+const BANNER_MOMENTS: u32 = 16
+pub const BANNER_CLOTH: u32 = 209
+pub const BANNER_ROD: u32 = 225
+
+fn banner_shapes() -> Vec<kit.Mesh> {
+    let all: Vec<kit.Mesh> = []
+    for k in 0..BANNER_MOMENTS { all.push(banner_at(k.to_f32() / BANNER_MOMENTS.to_f32())) }
+    let rod = kit.Mesh.new()
+    tube(mut rod, [kit.vec3(-0.86, 0.03, 0.0), kit.vec3(0.0, 0.03, 0.0), kit.vec3(0.86, 0.03, 0.0)], 0.035, 0.035, 8)
+    all.push(rod)
+    all
+}
+fn banner_at(when: f32) -> kit.Mesh {
+    let m = kit.Mesh.new()
+    let (blue, faded, gold) = (kit.rgb(0x2A4796).light(), kit.rgb(0x7C86A2).light(), kit.rgb(0xC39A50).light())
+    let rows: Vec<Vec<kit.Vec3>> = []
+    let lights: Vec<Vec<kit.Vec3>> = []
+    for r in 0..=24u32 {
+        let t = r.to_f32() / 24.0
+        let row: Vec<kit.Vec3> = []
+        let line: Vec<kit.Vec3> = []
+        for c in 0..=28u32 {
+            let u = c.to_f32() / 14.0 - 1.0
+            let a = u * 8.2 + 0.7 * (t * 2.2 + u * 2.0).sin()
+            let fold = 0.7 * a.sin() + 0.3 * (a * 1.9 + 0.6).sin()
+            let wind = t * t * 0.13 * (std.f32.TAU * (when - t * 0.8) + u * 1.2).sin()
+            let deep = 0.030 + 0.060 * t
+            // it ends in two points, and threads hang out of them
+            let long = 2.55 + 0.50 * u.abs() - 0.05 * odd((c * 7 + 5).to_u64())
+            row.push(kit.vec3(u * (0.66 - 0.05 * t) + 0.02 * a.cos(), -long * t, deep * fold + wind))
+            let lit = 0.50 + 0.55 * (0.5 + 0.5 * fold)
+            let sunned = (0.50 * t + 0.25 * (u * 3.1 + t * 5.0).sin().abs()).clamp(0.0, 0.62)
+            // a sun: a disc and its rays, stitched in gold; and a border along both sides
+            let (x, y) = (u * 0.63, long * t - 1.12)
+            let far = (x * x + y * y).sqrt()
+            let ray = (std.f32.atan2(y, x) * 6.0).cos()
+            let stitched = far < 0.13 || (far > 0.17 && far < 0.27 + 0.10 * ray) || u.abs() > 0.90 || t > 0.965
+            line.push((if stitched { gold.mix(faded, 0.25) } else { blue.mix(faded, sunned) }).times(lit))
+        }
+        rows.push(row)
+        lights.push(line)
+    }
+    sheet(mut m, rows, lights, false, 0.6)
+    m
+}

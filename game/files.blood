@@ -1,0 +1,29 @@
+/// The sculpted models: which there are, and how a part finds its own. A part without a file keeps its shape made in code.
+namespace game
+
+/// In this order they stand in `about`; each is `assets/NAME.glb`.
+fn files() -> Vec<str> {
+    [
+        "warden_fist_l", "warden_fist_r", "warden_foot", "warden_fore", "warden_hammer", "warden_head", "warden_hips", "warden_shin", "warden_shoulder_l", "warden_shoulder_r", "warden_thigh", "warden_torso", "warden_upper",
+        "hero_body", "hero_boot", "hero_fore", "hero_hand", "hero_head", "hero_mantle", "hero_shin", "hero_sword", "hero_thigh", "hero_upper",
+        "arch", "arch_far", "court_floor", "rail", "rail_post", "baluster", "statue", "urn", "blade_a", "blade_b", "blade_c",
+    ]
+}
+fn with_files(move a: kit.About) -> kit.About {
+    let all = move a
+    for f in files() { all = all.model("${f}.glb") }
+    all
+}
+fn file(name: str) -> Option<u32> {
+    let all = files()
+    for n in 0..all.len() { if all[n] == name { return .Some(n.to_u32()) } }
+    .None
+}
+/// A tint over the thing drawn last: brings a model nearer to its neighbours.
+fn tint(mut p: kit.Picture, color: u32) { if !p.things.is_empty() { let last = p.things.len() - 1 ; p.things[last].color = kit.rgb(color) } }
+/// Draws the model of that name, if there is one, and says whether there was.
+fn piece(mut p: kit.Picture, name: str, at: kit.Vec3, turn: kit.Turn, size: kit.Vec3) -> bool {
+    let .Some(n) = file(name) else { return false }
+    p.add(kit.Thing { shape: .Model(n), at, turn, size })
+    true
+}

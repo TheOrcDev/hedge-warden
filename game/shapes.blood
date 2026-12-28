@@ -1,0 +1,314 @@
+/// How the sculpted things are made: skins over rows of places, turned shapes, tubes, chiselled blocks, arches, hedges.
+/// All of it is only triangles in a kit.Mesh. Rows go up and places in a row go against the clock seen from above, so the
+/// front of a skin is its outside.
+namespace game
+
+/// A skin over rows of places, smooth where it bends a little and with an edge where it bends a lot (`edges`).
+/// `round`: the last place of a row joins the first.
+fn skin(mut m: kit.Mesh, rows: Vec<Vec<kit.Vec3>>, round: bool, edges: bool) {
+    let high = rows.len()
+    if high < 2 { return }
+    let wide = rows[0].len()
+    if wide < 2 { return }
+    let breaks: Vec<u64> = []
+    if edges {
+        for c in 0..wide {
+            if !round && (c == 0 || c + 1 == wide) { continue }
+            let sharp: u64 = 0
+            let all: u64 = 0
+            for r in 0..high {
+                let (a, b, d) = (rows[r][(c + wide - 1) % wide], rows[r][c], rows[r][(c + 1) % wide])
+                if a.far_from(b) < 0.0002 || b.far_from(d) < 0.0002 { continue }
+                all += 1
+                if bends(a, b, d) { sharp += 1 }
+            }
+            if sharp * 2 > all { breaks.push(c) }
+        }
+    }
+    let whole = round && breaks.is_empty()
+    let cuts: Vec<u64> = []
+    if whole { cuts.push(0) ; cuts.push(wide) } else if round {
+        for c in breaks { cuts.push(c) }
+        cuts.push(breaks[0] + wide)
+    } else {
+        cuts.push(0)
+        for c in breaks { cuts.push(c) }
+        cuts.push(wide - 1)
+    }
+    let stops: Vec<u64> = [0]
+    if edges {
+        for r in 1..high - 1 {
+            let sharp: u64 = 0
+            let all: u64 = 0
+            for c in 0..wide {
+                let (a, b, d) = (rows[r - 1][c], rows[r][c], rows[r + 1][c])
+                if a.far_from(b) < 0.0002 || b.far_from(d) < 0.0002 { continue }
+                all += 1
+                if bends(a, b, d) { sharp += 1 }
+            }
+            if sharp * 2 > all { stops.push(r) }
+        }
+    }
+    stops.push(high - 1)
+    for i in 0..cuts.len() - 1 {
+        for j in 0..stops.len() - 1 { patch(mut m, rows, cuts[i], cuts[i + 1], stops[j], stops[j + 1], whole) }
+    }
+}
+fn bends(a: kit.Vec3, b: kit.Vec3, c: kit.Vec3) -> bool {
+    let (one, two) = (b.minus(a), c.minus(b))
+    one.dot(two) < 0.80 * one.length() * two.length()
+}
+fn patch(mut m: kit.Mesh, rows: Vec<Vec<kit.Vec3>>, c0: u64, c1: u64, r0: u64, r1: u64, whole: bool) {
+    let wide = rows[0].len()
+    let first = m.corners.len()
+    for r in r0..=r1 {
+        for c in c0..=c1 {
+            let left = if c > c0 { c - 1 } else if whole { c1 - 1 } else { c }
+            let right = if c < c1 { c + 1 } else if whole { c0 + 1 } else { c }
+            let low = if r > r0 { r - 1 } else { r }
+            let up = if r < r1 { r + 1 } else { r }
+            let across = rows[r][right % wide].minus(rows[r][left % wide])
+            let along = rows[up][c % wide].minus(rows[low][c % wide])
+            // at a tip a row has no width: its neighbour's will do
+            if across.length() < 0.0002 {
+                let other = if r == r0 { up } else { low }
+                across = rows[other][right % wide].minus(rows[other][left % wide])
+            }
+            let _ = m.corner(rows[r][c % wide], across.unit().cross(along.unit()).unit_or(kit.UP))
+        }
+    }
+    let row = c1 - c0 + 1
+    for r in 0..r1 - r0 {
+        for c in 0..c1 - c0 {
+            let (a, b, d, e) = (first + r * row + c, first + r * row + c + 1, first + (r + 1) * row + c + 1, first + (r + 1) * row + c)
+            if apart(m, a, b) { m.join(a.to_u32(), b.to_u32(), d.to_u32()) }
+            if apart(m, d, e) { m.join(a.to_u32(), d.to_u32(), e.to_u32()) }
+        }
+    }
+}
+fn apart(m: kit.Mesh, a: u64, b: u64) -> bool {
+    let (p, q) = (m.corners[a], m.corners[b])
+    (p[0] - q[0]).abs() + (p[1] - q[1]).abs() + (p[2] - q[2]).abs() > 0.0001
+}
+/// Closes a ring with a flat lid; `up`: seen from the side the rows go to.
+fn lid(mut m: kit.Mesh, ring: Vec<kit.Vec3>, up: bool) {
+    let middle = kit.Vec3 {}
+    for v in ring { middle = middle.plus(v) }
+    middle = middle.times(1.0 / ring.len().to_f32())
+    for k in 0..ring.len() {
+        let (a, b) = (ring[k], ring[(k + 1) % ring.len()])
+        if up { m.triangle(middle, a, b) } else { m.triangle(middle, b, a) }
+    }
+}
+
+/// Something turned on a lathe: (radius, height) from the bottom up. Begin and end with radius 0 to close it.
+fn lathe(mut m: kit.Mesh, profile: [(f32, f32)], sides: u64) { lathe_part(mut m, profile, sides, 0.0, std.f32.TAU, true) }
+/// Only from one angle to another; 0 is towards +z, and it goes on towards +x.
+fn lathe_part(mut m: kit.Mesh, profile: [(f32, f32)], sides: u64, from: f32, to: f32, round: bool) {
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for (radius, y) in profile {
+        let row: Vec<kit.Vec3> = []
+        for k in 0..(if round { sides } else { sides + 1 }) {
+            let a = from + (to - from) * k.to_f32() / sides.to_f32()
+            row.push(kit.vec3(a.sin() * radius, y, a.cos() * radius))
+        }
+        rows.push(row)
+    }
+    skin(mut m, rows, round, true)
+}
+
+/// One cross-section of a body: its middle, half its width and depth, and how square it is: 2 round, 4 nearly a box.
+@derive(Copy)
+struct Cut { y: f32, wide: f32, deep: f32, x: f32 = 0.0, z: f32 = 0.0, square: f32 = 2.0 }
+fn cut_ring(c: Cut, sides: u64) -> Vec<kit.Vec3> {
+    let row: Vec<kit.Vec3> = []
+    for k in 0..sides {
+        let a = (k.to_f32() + 0.5) * std.f32.TAU / sides.to_f32()
+        row.push(kit.vec3(c.x + c.wide * bulge(a.sin(), c.square), c.y, c.z + c.deep * bulge(a.cos(), c.square)))
+    }
+    row
+}
+fn bulge(s: f32, square: f32) -> f32 {
+    let k = s.abs().max(0.00001).pow(2.0 / square)
+    if s < 0.0 { -k } else { k }
+}
+/// A body through cross-sections from the bottom up, closed at both ends.
+fn loft(mut m: kit.Mesh, cuts: [Cut], sides: u64) {
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for c in cuts { rows.push(cut_ring(c, sides)) }
+    skin(mut m, rows, true, true)
+    lid(mut m, rows[0], false)
+    lid(mut m, rows[rows.len() - 1], true)
+}
+
+/// A tube along a path, `thick` at its beginning and `thin` at its end, which is pointed when thin is 0.
+fn tube(mut m: kit.Mesh, path: [kit.Vec3], thick: f32, thin: f32, sides: u64) {
+    let rows: Vec<Vec<kit.Vec3>> = []
+    let last = path.len() - 1
+    let side = kit.Vec3 {}
+    for i in 0..path.len() {
+        let way = path[std.num.min(i + 1, last)].minus(path[if i > 0 { i - 1 } else { 0 }]).unit()
+        if i == 0 { side = way.cross(kit.RIGHT).unit_or(way.cross(kit.UP).unit()) }
+        side = side.minus(way.times(side.dot(way))).unit()
+        let other = way.cross(side)
+        let r = thick + (thin - thick) * i.to_f32() / last.to_f32()
+        let row: Vec<kit.Vec3> = []
+        for k in 0..sides {
+            let a = k.to_f32() * std.f32.TAU / sides.to_f32()
+            row.push(path[i].plus(side.times(a.cos() * r)).plus(other.times(a.sin() * r)))
+        }
+        rows.push(row)
+    }
+    skin(mut m, rows, true, false)
+    lid(mut m, rows[0], false)
+    if thin > 0.001 { lid(mut m, rows[last], true) }
+}
+
+/// A stone or a plate with cut-off edges; `edge` is how much is cut off.
+fn chunk(mut m: kit.Mesh, middle: kit.Vec3, size: kit.Vec3, edge: f32) {
+    let (w, h, d) = (size.x * 0.5, size.y * 0.5, size.z * 0.5)
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for (y, in_) in [(-h, edge), (-h + edge, 0.0f32), (h - edge, 0.0f32), (h, edge)] {
+        let (a, b, e) = (w - in_, d - in_, edge)
+        let row: Vec<kit.Vec3> = []
+        for (x, z) in [(-a + e, b), (a - e, b), (a, b - e), (a, -b + e), (a - e, -b), (-a + e, -b), (-a, -b + e), (-a, b - e)] { row.push(middle.plus(kit.vec3(x, y, z))) }
+        rows.push(row)
+    }
+    skin(mut m, rows, true, true)
+    lid(mut m, rows[0], false)
+    lid(mut m, rows[3], true)
+}
+/// A flat plate cut out along an outline, seen from +z against the clock, with cut-off edges. The outline has to be seen
+/// whole from its middle.
+fn plate(mut m: kit.Mesh, outline: [(f32, f32)], back: f32, front: f32, edge: f32) {
+    let (mx, my) = (0.0f32, 0.0f32)
+    for (x, y) in outline { mx += x ; my += y }
+    mx /= outline.len().to_f32()
+    my /= outline.len().to_f32()
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for (z, in_) in [(back, edge), (back + edge, 0.0f32), (front - edge, 0.0f32), (front, edge)] {
+        let row: Vec<kit.Vec3> = []
+        for (x, y) in outline {
+            let far = ((x - mx) * (x - mx) + (y - my) * (y - my)).sqrt().max(0.001)
+            let k = 1.0 - in_ / far
+            row.push(kit.vec3(mx + (x - mx) * k, my + (y - my) * k, z))
+        }
+        rows.push(row)
+    }
+    skin(mut m, rows, true, true)
+    lid(mut m, rows[0], false)
+    lid(mut m, rows[3], true)
+}
+/// Puts one mesh into another: first stretched, then turned, then moved.
+fn put(mut m: kit.Mesh, other: kit.Mesh, at: kit.Vec3, turn: kit.Turn, size: kit.Vec3) {
+    let first = m.corners.len().to_u32()
+    for c in other.corners {
+        let v = turn.apply(kit.vec3(c[0] * size.x, c[1] * size.y, c[2] * size.z)).plus(at)
+        let n = turn.apply(kit.vec3(c[3] / size.x, c[4] / size.y, c[5] / size.z)).unit_or(kit.UP)
+        let _ = m.corner(v, n)
+    }
+    for i in other.indices { m.indices.push(first + i) }
+}
+/// Even chance from a number: 0 to 1.
+fn odd(k: u64) -> f32 {
+    let x = (k.to_f32() * 12.9898 + 4.137).sin() * 437.585
+    x - x.floor()
+}
+/// A soft unevenness in space, about -1 to 1.
+fn wobble(v: kit.Vec3, often: f32) -> f32 {
+    let (x, y, z) = (v.x * often, v.y * often, v.z * often)
+    0.5 * (x * 1.7 + y * 2.3 + 0.4).sin() * (z * 2.1 - y * 1.1 + 1.3).cos() + 0.3 * (x * 4.1 - z * 3.3 + 2.0).sin() + 0.2 * (y * 5.7 + z * 4.9 + x * 2.2).sin()
+}
+/// A clipped hedge of this whole size that stands on y 0, or a bush when it is small.
+fn hedge(mut m: kit.Mesh, size: kit.Vec3, per_metre: f32, rough: f32) {
+    let around = 2.0 * (size.x + size.z)
+    let count = (around * per_metre).to_u64()
+    let high = std.num.max((size.y * per_metre).to_u64(), 3)
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for r in 0..high + 3 {
+        // two rows more run in over the top
+        let over = if r > high { (r - high).to_f32() } else { 0.0 }
+        let shrink = if over == 0.0 { 1.0f32 } else if over == 1.0 { 0.72f32 } else { 0.0f32 }
+        let y = size.y * (std.num.min(r, high).to_f32() / high.to_f32()) + over * 0.05
+        let row: Vec<kit.Vec3> = []
+        for k in 0..count {
+            let s = k.to_f32() / count.to_f32() * around
+            let (w, d) = (size.x, size.z)
+            let (x, z) = if s < w { (s - w * 0.5, d * 0.5) } else if s < w + d { (w * 0.5, d * 0.5 - (s - w)) } else if s < 2.0 * w + d { (w * 0.5 - (s - w - d), -d * 0.5) } else { (-w * 0.5, (s - 2.0 * w - d) - d * 0.5) }
+            let v = kit.vec3(x * shrink, y, z * shrink)
+            let out = kit.vec3(x / w, 0.0, z / d).unit()
+            let n = wobble(kit.vec3(x, y, z), 1.9)
+            row.push(if over == 2.0 { kit.vec3(x * 0.02, y + n * rough * 0.4, z * 0.02) } else { v.plus(out.times(n * rough)).plus(kit.UP.times(if r >= high { n * rough } else { 0.0 })) })
+        }
+        rows.push(row)
+    }
+    skin(mut m, rows, true, false)
+}
+/// A round bush, a cone or a cypress: turned like on a lathe, but uneven.
+fn bush(mut m: kit.Mesh, profile: [(f32, f32)], sides: u64, rough: f32) {
+    let rows: Vec<Vec<kit.Vec3>> = []
+    for (radius, y) in profile {
+        let row: Vec<kit.Vec3> = []
+        for k in 0..sides {
+            let a = k.to_f32() * std.f32.TAU / sides.to_f32()
+            let v = kit.vec3(a.sin() * radius, y, a.cos() * radius)
+            row.push(v.plus(kit.vec3(a.sin(), 0.35, a.cos()).times(if radius > 0.01 { wobble(v, 2.6 / radius.max(0.4)) * rough } else { 0.0 })))
+        }
+        rows.push(row)
+    }
+    skin(mut m, rows, true, false)
+}
+/// The wedge stones of a round arch that spans `inner` on each side of the middle, its springing at y 0.
+fn arch_stones(mut m: kit.Mesh, inner: f32, high: f32, deep: f32, count: u64) {
+    for k in 0..count {
+        let (a, b) = (std.f32.PI * (k.to_f32() + 0.03) / count.to_f32(), std.f32.PI * (k.to_f32() + 0.97) / count.to_f32())
+        // every second one stands out a little
+        let more: f32 = if k % 2 == 0 { 0.10 } else { 0.0 }
+        let (r, q) = (inner, inner + high + more)
+        plate(mut m, [(r * a.cos(), r * a.sin()), (q * a.cos(), q * a.sin()), (q * b.cos(), q * b.sin()), (r * b.cos(), r * b.sin())], -deep * 0.5 - more * 0.5, deep * 0.5 + more * 0.5, 0.05)
+    }
+}
+
+/// Where a part is and how it is turned; parts that hang on it go along.
+@derive(Copy)
+pub struct Joint { at: kit.Vec3, turn: kit.Turn = kit.Turn {} }
+fn Joint.point(j: Joint, v: kit.Vec3) -> kit.Vec3 { j.at.plus(j.turn.apply(v)) }
+fn Joint.on(j: Joint, at: kit.Vec3, turn: kit.Turn) -> Joint { Joint { at: j.point(at), turn: turn.then(j.turn) } }
+fn about_x(a: f32) -> kit.Turn { kit.turn_about(kit.RIGHT, a) }
+fn about_y(a: f32) -> kit.Turn { kit.turn_about(kit.UP, a) }
+fn about_z(a: f32) -> kit.Turn { kit.turn_about(kit.vec3(0.0, 0.0, 1.0), a) }
+/// The turn that brings up to `up`, and the front (+z) as near as it can to `front`.
+fn standing(up: kit.Vec3, front: kit.Vec3) -> kit.Turn {
+    let y = up.unit_or(kit.UP)
+    let z = front.minus(y.times(front.dot(y))).unit_or(y.cross(kit.RIGHT).unit_or(kit.vec3(0.0, 0.0, 1.0)))
+    let x = y.cross(z)
+    let trace = x.x + y.y + z.z
+    if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0
+        return kit.Turn { x: (y.z - z.y) / s, y: (z.x - x.z) / s, z: (x.y - y.x) / s, w: 0.25 * s }.tidy()
+    }
+    if x.x > y.y && x.x > z.z {
+        let s = (1.0 + x.x - y.y - z.z).max(0.000001).sqrt() * 2.0
+        return kit.Turn { x: 0.25 * s, y: (y.x + x.y) / s, z: (z.x + x.z) / s, w: (y.z - z.y) / s }.tidy()
+    }
+    if y.y > z.z {
+        let s = (1.0 + y.y - x.x - z.z).max(0.000001).sqrt() * 2.0
+        return kit.Turn { x: (y.x + x.y) / s, y: 0.25 * s, z: (z.y + y.z) / s, w: (z.x - x.z) / s }.tidy()
+    }
+    let s = (1.0 + z.z - x.x - y.y).max(0.000001).sqrt() * 2.0
+    kit.Turn { x: (z.x + x.z) / s, y: (z.y + y.z) / s, z: 0.25 * s, w: (x.y - y.x) / s }.tidy()
+}
+/// The elbow or knee between two places, for two bones of these lengths, bent towards `pole`; and where the end comes to be.
+fn bend(from: kit.Vec3, to: kit.Vec3, one: f32, two: f32, pole: kit.Vec3) -> (kit.Vec3, kit.Vec3) {
+    let way = to.minus(from).unit_or(kit.UP.times(-1.0))
+    let far = to.far_from(from).clamp((one - two).abs() + 0.01, one + two - 0.01)
+    let along = (one * one - two * two + far * far) / (2.0 * far)
+    let out = (one * one - along * along).max(0.0).sqrt()
+    let side = pole.minus(way.times(pole.dot(way))).unit_or(kit.UP)
+    (from.plus(way.times(along)).plus(side.times(out)), from.plus(way.times(far)))
+}
+/// Soft from 0 to 1 while x goes from a to b.
+fn soft(a: f32, b: f32, x: f32) -> f32 {
+    let k = ((x - a) / (b - a)).clamp(0.0, 1.0)
+    k * k * (3.0 - 2.0 * k)
+}
