@@ -6,7 +6,7 @@ A stone giant slams its hammer down and sends rings of stone blades over the cou
 
 **[Play it in your browser](https://hedge-warden-d57b9189cc.vercel.app)**
 
-The Hedge Warden is a small 3D game made with [ORC BLOOD](https://github.com/TheOrcDev/orc-blood), an open-source game engine for coding agents ([orcblood.dev](https://www.orcblood.dev)). This is its whole source: take it apart, change it, or make another game out of it.
+The Hedge Warden is a 3D game made with [ORC BLOOD](https://github.com/TheOrcDev/orc-blood), an open-source game engine for coding agents ([orcblood.dev](https://www.orcblood.dev)). This is its whole source: take it apart, change it, or make another game out of it.
 
 ## Keys
 | Key | What it does |
