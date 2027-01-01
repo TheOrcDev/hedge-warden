@@ -1,4 +1,5 @@
 /// The words: a title, what counts while one plays, and the two ends.
+/// The page lets a player make the letters up to half as large again, without moving them: so every line has that room around it.
 namespace game
 
 const PEARL: u32 = 0xFFF6E4
@@ -17,55 +18,55 @@ fn hud(mut w: kit.Words, g: Play) {
     let t = g.show.clock.to_f32() * kit.STEP
     let breath = 0.90 + 0.10 * (t * 3.2).sin()
     if g.state == .Menu {
-        w.text(.Left, 13.0, -26.5, 6.0, pearl.faded(0.8), "THE")
+        w.text(.Left, 13.0, -28.4, 6.0, pearl.faded(0.8), "THE")
         w.text(.Left, 13.0, -18.0, 11.4, gold, "HEDGE WARDEN")
         w.box(.Left, 13.0, -10.6, 74.0, 0.4, 0.2, gold.faded(0.8))
-        w.text(.Left, 13.0, -5.2, 4.6, pearl, "Step out of the burning lane.")
-        w.text(.Left, 13.0, 0.6, 4.6, pearl, "Run through the gate in every ring.")
-        w.text(.Left, 13.0, 6.4, 4.6, pearl, "When it kneels, jump into its heart.")
-        key(mut w, 13.0, 16.0, 15.5, "WASD")
-        w.text(.Left, 30.0, 16.0, 4.2, pearl.faded(0.85), "run")
-        key(mut w, 39.5, 16.0, 15.5, "Space")
-        w.text(.Left, 56.5, 16.0, 4.2, pearl.faded(0.85), "jump")
-        key(mut w, 68.0, 16.0, 6.4, "R")
-        w.text(.Left, 76.0, 16.0, 4.2, pearl.faded(0.85), "restart")
-        w.text(.Left, 13.0, 28.5, 5.4, call.faded(breath), "Press any key to begin")
+        w.text(.Left, 13.0, -4.8, 4.6, pearl, "Step out of the burning lane.")
+        w.text(.Left, 13.0, 2.0, 4.6, pearl, "Run through the gate in every ring.")
+        w.text(.Left, 13.0, 8.8, 4.6, pearl, "When it kneels, jump into its heart.")
+        key(mut w, 13.0, 18.6, 16.8, 2.38, "WASD")
+        w.text(.Left, 31.2, 18.6, 4.2, pearl.faded(0.85), "run")
+        key(mut w, 41.0, 18.6, 16.8, 2.45, "Space")
+        w.text(.Left, 59.2, 18.6, 4.2, pearl.faded(0.85), "jump")
+        key(mut w, 73.0, 18.6, 6.4, 0.54, "R")
+        w.text(.Left, 80.8, 18.6, 4.2, pearl.faded(0.85), "restart")
+        w.text(.Left, 13.0, 30.5, 5.4, call.faded(breath), "Press any key to begin")
         return
     }
     let e = g.show.age(g.show.ended, 1.0)
     if g.state == .Won {
         if e < 1.6 { return }
         let k = soft(1.6, 2.6, e)
-        w.text(.Left, 13.0, -18.0, 11.0, gold.faded(k), "THE MAZE IS")
+        w.text(.Left, 13.0, -19.2, 11.0, gold.faded(k), "THE MAZE IS")
         w.text(.Left, 13.0, -6.6, 11.0, gold.faded(k), "YOURS")
         w.box(.Left, 13.0, 0.6, 68.0, 0.4, 0.2, gold.faded(0.8 * k))
         w.text(.Left, 13.0, 6.0, 4.8, pearl.faded(k), "$GATES gates in ${time_of(g.steps)}, ${if g.crashes == 0 { "not one hit" } else if g.crashes == 1 { "one hit" } else { "two hits" }}")
-        w.text(.Left, 13.0, 12.0, 4.4, pearl.faded(0.8 * k), if g.best == g.steps { "Your best so far" } else { "Your best: ${time_of(g.best)}" })
+        w.text(.Left, 13.0, 13.0, 4.4, pearl.faded(0.8 * k), if g.best == g.steps { "Your best so far" } else { "Your best: ${time_of(g.best)}" })
         w.text(.Left, 13.0, 21.0, 5.2, call.faded(k * breath), "R to play again")
         return
     }
     if g.state == .Lost {
         if e < 1.0 { return }
         let k = soft(1.0, 1.9, e)
-        w.text(.Left, 13.0, -18.0, 11.0, kit.rgb(0xFFA27E).faded(k), "THE HEDGE")
+        w.text(.Left, 13.0, -19.2, 11.0, kit.rgb(0xFFA27E).faded(k), "THE HEDGE")
         w.text(.Left, 13.0, -6.6, 11.0, kit.rgb(0xFFA27E).faded(k), "KEEPS YOU")
         w.box(.Left, 13.0, 0.6, 68.0, 0.4, 0.2, kit.rgb(0xFFA27E).faded(0.8 * k))
         w.text(.Left, 13.0, 6.0, 4.8, pearl.faded(k), "${g.gates} of $GATES gates, ${g.strikes} of $STRIKES strikes")
-        w.text(.Left, 13.0, 12.0, 4.4, pearl.faded(0.8 * k), if g.gates < GROUP { "Watch the ground: the lane burns first" } else if g.strikes == 0 { "Jump when you stand below its heart" } else { "It is weaker already" })
+        w.text(.Left, 13.0, 13.0, 4.4, pearl.faded(0.8 * k), if g.gates < GROUP { "Watch the ground: the lane burns first" } else if g.strikes == 0 { "Jump when you stand below its heart" } else { "It is weaker already" })
         w.text(.Left, 13.0, 21.0, 5.2, call.faded(k * breath), "R to try again")
         return
     }
     // gates: four groups of five, a sign after each for the strike
     w.text(.TopLeft, 5.6, 5.7, 5.6, gold, "${g.gates}")
-    w.text(.TopLeft, 12.4, 6.6, 4.0, pearl.faded(0.75), "of $GATES")
+    w.text(.TopLeft, 14.8, 6.8, 3.8, pearl.faded(0.75), "of $GATES")
     for n in 0..GATES {
-        // it ends before the middle, where the calls stand
-        let x = 22.0 + n.to_f32() * 1.15 + (n / GROUP).to_f32() * 2.3
+        // below the count, so that even large calls in the middle have their place beside it
+        let x = 5.6 + n.to_f32() * 1.15 + (n / GROUP).to_f32() * 2.3
         let got = n < g.gates
         let next = n == g.gates && g.gates < GROUP * (g.strikes + 1)
         let high: f32 = if next { 4.2 + 0.5 * (t * 6.0).sin() } else { 3.4 }
-        w.box(.TopLeft, x, 8.5 - high * 0.5, 0.75, high, 0.35, if got { kit.rgb(SPARK) } else if next { pearl } else { pearl.faded(0.25) })
-        if n % GROUP == GROUP - 1 { w.box(.TopLeft, x + 1.25, 7.6, 1.8, 1.8, 0.9, if n / GROUP < g.strikes { kit.rgb(0x7FA8FF) } else { kit.rgb(0x7FA8FF).faded(0.28) }) }
+        w.box(.TopLeft, x, 16.5 - high * 0.5, 0.75, high, 0.35, if got { kit.rgb(SPARK) } else if next { pearl } else { pearl.faded(0.25) })
+        if n % GROUP == GROUP - 1 { w.box(.TopLeft, x + 1.25, 15.6, 1.8, 1.8, 0.9, if n / GROUP < g.strikes { kit.rgb(0x7FA8FF) } else { kit.rgb(0x7FA8FF).faded(0.28) }) }
     }
     // three lives
     for n in 0..CRASHES {
@@ -97,14 +98,15 @@ fn hud(mut w: kit.Words, g: Play) {
     else if g.act == .Reel && g.strikes < STRIKES { say(mut w, if STRIKES - g.strikes == 1 { "One more strike!" } else { "${STRIKES - g.strikes} more strikes" }, kit.rgb(0xBFD4FF), 46.0) }
 }
 fn say(mut w: kit.Words, text: str, color: kit.Color, wide: f32) {
-    // a thin line below, no box: the court stays in sight
+    // a thin line above, no box: the court stays in sight. Large letters may need two lines, and those grow downwards
     // high up, before the sky: below it would lie on the very ground it warns of
-    w.text(.Top, 0.0, 6.0, 5.6, color, text)
-    w.box(.Top, 0.0, 13.2, wide * 0.50, 0.35, 0.2, color.faded(0.55))
+    w.text(.Top, 0.0, 5.8, 5.6, color, text)
+    w.box(.Top, 0.0, 3.6, wide * 0.50, 0.35, 0.2, color.faded(0.55))
 }
-/// A key as it looks on the keyboard, `x` from the left edge.
-fn key(mut w: kit.Words, x: f32, y: f32, wide: f32, name: str) {
+/// A key as it looks on the keyboard, `x` from the left edge. `letters`: how wide its name is, in heights of a letter.
+/// The name stands a little to the left, in the middle for letters a quarter larger: so the largest still fit on the key.
+fn key(mut w: kit.Words, x: f32, y: f32, wide: f32, letters: f32, name: str) {
     w.box(.Left, x, y + 0.6, wide, 6.4, 1.2, kit.rgb(0x8A6A34))
     w.box(.Left, x, y, wide, 6.0, 1.2, kit.rgb(0xF4E6C8))
-    w.text(.Left, x + wide * 0.5 - name.len().to_f32() * 1.22, y, 4.2, kit.rgb(INK), name)
+    w.text(.Left, x + wide * 0.5 - letters * 3.8 * 0.625, y, 3.8, kit.rgb(INK), name)
 }
